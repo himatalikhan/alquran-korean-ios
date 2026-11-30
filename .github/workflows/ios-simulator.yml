@@ -5,13 +5,12 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode 26
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.app || sudo xcode-select -s $(ls -d /Applications/Xcode_26*.app | sort -Vr | head -1)
-          xcodebuild -version
+          sudo xcode-select -s $(ls -d /Applications/Xcode*.app | sort -Vr | head -1)
       - name: Build for simulator
         working-directory: AlQuranKorean-iOS
         run: |
