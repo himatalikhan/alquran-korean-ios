@@ -1,0 +1,72 @@
+# Codemagic — Al-Quran Korean (simulator check + TestFlight)
+# Put this file at the ROOT of the GitHub repo as codemagic.yaml,
+# replacing the old one.
+# The TestFlight workflow needs, BEFORE its first run:
+#  1. An Apple Developer account ($99/year) and an app record in
+#     App Store Connect for bundle id com.zubairahmed.quranrecitation.korea
+#  2. In Codemagic: Team settings > Integrations > App Store Connect —
+#     an API key (Issuer ID + Key ID + .p8 file) named exactly
+#     "appstore_key" (see integrations: below).
+#  3. A secure environment variable CERTIFICATE_PRIVATE_KEY in a variable
+#     group named "ios_signing" (Codemagic: app > Environment variables).
+#     Its value is the full contents of cert_key.pem. This private key
+#     is what lets Codemagic create the distribution certificate and
+#     the App Store provisioning profile on the first build.
+#     The ios_signing declarative block does NOT create them — it only
+#     fetches profiles that already exist, which is why the first
+#     TestFlight build failed with "No matching profiles found".
+#  4. Never put the .p8, the .pem, or any password in the repo — they
+#     live only in Codemagic / App Store Connect.
+workflows:
+  ios-simulator:
+    name: iOS Simulator Build
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Build for simulator (unsigned)
+        script: |
+          xcodebuild build \
+            -project "AlQuranKorean-iOS/AlQuranKorean.xcodeproj" \
+            -scheme "AlQuranKorean" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+    artifacts:
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.app
+
+  ios-testflight:
+    name: iOS TestFlight Build
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: appstore_key
+    environment:
+      groups:
+        - ios_signing
+      vars:
+        BUNDLE_ID: "com.zubairahmed.quranrecitation.korea"
+        XCODE_PROJECT: "AlQuranKorean-iOS/AlQuranKorean.xcodeproj"
+        XCODE_SCHEME: "AlQuranKorean"
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Set up code signing
+        script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --certificate-key=@env:CERTIFICATE_PRIVATE_KEY --create
+          keychain add-certificates
+          xcode-project use-profiles
+      - name: Build IPA for TestFlight
+        script: |
+          xcode-project build-ipa --project "$XCODE_PROJECT" --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
