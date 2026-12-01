@@ -1,0 +1,64 @@
+# Codemagic — Al-Quran Korean (simulator check + TestFlight)
+# Put this file at the ROOT of the GitHub repo as codemagic.yaml,
+# replacing the old one (which only had the simulator workflow).
+# The TestFlight workflow needs, BEFORE its first run:
+#  1. An Apple Developer account ($99/year) and an app record in
+#     App Store Connect for bundle id com.zubairahmed.quranrecitation.korea
+#  2. In Codemagic: Team settings > Integrations > App Store Connect —
+#     add an API key (Issuer ID + Key ID + .p8 file) and name it
+#     exactly "appstore_key" (see integrations: below).
+#     Codemagic then creates the distribution certificate + App Store
+#     provisioning profile automatically (ios_signing below).
+#  3. Never put the .p8, .p12 or any password in the repo — they live
+#     only in Codemagic / App Store Connect.
+workflows:
+  ios-simulator:
+    name: iOS Simulator Build
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Build for simulator (unsigned)
+        script: |
+          xcodebuild build \
+            -project "AlQuranKorean-iOS/AlQuranKorean.xcodeproj" \
+            -scheme "AlQuranKorean" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+    artifacts:
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.app
+
+  ios-testflight:
+    name: iOS TestFlight Build
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: appstore_key
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.zubairahmed.quranrecitation.korea
+      vars:
+        BUNDLE_ID: "com.zubairahmed.quranrecitation.korea"
+        XCODE_PROJECT: "AlQuranKorean-iOS/AlQuranKorean.xcodeproj"
+        XCODE_SCHEME: "AlQuranKorean"
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Set up code signing
+        script: |
+          xcode-project use-profiles
+      - name: Build IPA for TestFlight
+        script: |
+          xcode-project build-ipa --project "$XCODE_PROJECT" --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
