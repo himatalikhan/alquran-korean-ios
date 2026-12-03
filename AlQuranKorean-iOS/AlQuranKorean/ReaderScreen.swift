@@ -59,14 +59,6 @@ struct ReaderScreen: View {
                                     onBookmark: { bookmarks.toggle(surah: surah.number, ayah: ayah.ayahNumber, arabicText: ayah.arabicUthmani) },
                                     onPlayFromHere: { Task { await startPlayback(from: ayah.ayahNumber) } },
                                     onShare: { shareAyah = ayah },
-                                    onPlayTranslation: { lang in
-                                        let isActive = audio.isPlaying && audio.currentAyah == ayah.ayahNumber && audio.playingTranslationLanguage == lang
-                                        if isActive {
-                                            audio.stop()
-                                        } else {
-                                            Task { await audio.playTranslationOnly(surah: surah.number, ayahs: ayahs, ayah: ayah.ayahNumber, language: lang) }
-                                        }
-                                    },
                                     onFullScreenTap: {
                                         if settings.hidePlayerBar { settings.hidePlayerBar = false; showPlayerBar() }
                                         else { isFullScreen.toggle(); restartBarTimer() }
@@ -467,11 +459,9 @@ struct AyahCard: View {
     let onBookmark: () -> Void
     let onPlayFromHere: () -> Void
     var onShare: (() -> Void)? = nil
-    var onPlayTranslation: ((AppLanguage) -> Void)? = nil
     var onFullScreenTap: (() -> Void)? = nil
 
     @EnvironmentObject private var settings: AppSettings
-    @EnvironmentObject private var audio: AudioService
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
@@ -541,16 +531,6 @@ struct AyahCard: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                // Translation audio (build 2): play this ayah's translation
-                // in Korean / Urdu / English without opening Settings.
-                // Each button shows only when that translation text exists.
-                HStack(spacing: 8) {
-                    translationButton(.korean)
-                    translationButton(.urdu)
-                    translationButton(.english)
-                    Spacer()
-                }
-                .padding(.top, 2)
             }
         }
         .padding()
@@ -558,40 +538,6 @@ struct AyahCard: View {
             isHighlighted ? Color.emerald.opacity(0.18) : Color.secondary.opacity(0.07),
             in: RoundedRectangle(cornerRadius: 14)
         )
-    }
-
-    /// One translation-audio button on an ayah card. Tapping it while
-    /// that translation plays stops it; otherwise it plays this ayah's
-    /// translation once in that language.
-    @ViewBuilder
-    private func translationButton(_ language: AppLanguage) -> some View {
-        // NOTE: this must stay a switch EXPRESSION, not a switch
-        // statement. A switch statement inside a @ViewBuilder must
-        // produce a view in every case; one that only assigns a value
-        // fails to compile ("only concrete types can conform to
-        // protocols") — that is what broke the first Codemagic build 2
-        // run. A switch expression just produces the String, so it is
-        // legal here.
-        let text: String = switch language {
-        case .korean: ayah.koreanTranslation
-        case .urdu: ayah.urduTranslation
-        case .english: ayah.englishTranslation
-        }
-        if !text.isEmpty {
-            let isActive = audio.isPlaying && audio.currentAyah == ayah.ayahNumber && audio.playingTranslationLanguage == language
-            Button { onPlayTranslation?(language) } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: isActive ? "stop.fill" : "play.fill").font(.caption2)
-                    Text(language.nativeLabel)
-                }
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(isActive ? Color.emerald : Color.secondary.opacity(0.15), in: Capsule())
-                .foregroundStyle(isActive ? .white : .primary)
-            }
-            .accessibilityLabel("\(language.nativeLabel) \(settings.language.translationAudioLabel)")
-        }
     }
 
     private var translationFontSize: Double {

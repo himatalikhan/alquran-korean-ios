@@ -127,9 +127,32 @@ final class QuranApiService {
         }
     }
 
-    // MARK: - Korean (QuranEnc)
+    // MARK: - Korean (QuranEnc, with fallbacks)
 
+    /// Korean text for a surah, guaranteed to be the selected language.
+    /// QuranEnc's Rowwad text is EMPTY for surahs 14-35 (verified live
+    /// 2026-12-03: every "translation" is ""), which left those surahs
+    /// with no Korean text — so the English secondary line was all the
+    /// user saw, i.e. English "instead of" Korean. An empty or partial
+    /// result therefore falls through to the next source instead of
+    /// being returned: the other QuranEnc edition, then AlQuran Cloud
+    /// ko.korean (same Hamid Choi text, verified live). Only if all
+    /// three fail does this throw, so the surah shows a load error
+    /// rather than another language's text.
     func fetchKoreanTranslation(surahNumber: Int, edition: KoreanEdition) async throws -> [Int: String] {
+        if let map = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: edition) {
+            return map
+        }
+        let other: KoreanEdition = edition == .rowwad ? .hamid : .rowwad
+        if let map = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: other) {
+            return map
+        }
+        return try await fetchKoreanAlQuranCloud(surahNumber: surahNumber)
+    }
+
+    /// One QuranEnc edition. Throws when the result is empty or
+    /// incomplete, so the caller falls through to the next source.
+    private func fetchKoreanQuranEnc(surahNumber: Int, edition: KoreanEdition) async throws -> [Int: String] {
         let surah = min(max(surahNumber, 1), 114)
         let url = "https://quranenc.com/api/v1/translation/sura/\(edition.apiKey)/\(surah)"
         let json = try await getJSON(url)
@@ -141,20 +164,49 @@ final class QuranApiService {
         // ayah's translation, shifted by the surahs before it. The ayah
         // number inside the surah is the "aya" field — use that.
         var out: [Int: String] = [:]
-        if let result = json["result"] as? [[String: Any]] {
-            for item in result {
-                guard let text = item["translation"] as? String else { continue }
-                if let aya = item["aya"] as? String, let ayah = Int(aya) {
-                    out[ayah] = Self.cleanHtmlText(text)
-                } else if let aya = item["aya"] as? Int {
-                    out[aya] = Self.cleanHtmlText(text)
-                } else if let id = item["id"] as? String, let ayah = Int(id) {
-                    out[ayah] = Self.cleanHtmlText(text)
-                } else if let id = item["id"] as? Int {
-                    out[id] = Self.cleanHtmlText(text)
+        guard let result = json["result"] as? [[String: Any]], !result.isEmpty else {
+            throw QuranApiError.decoding(url)
+        }
+        for item in result {
+            guard let text = item["translation"] as? String else { continue }
+            let cleaned = Self.cleanHtmlText(text)
+            guard !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            if let aya = item["aya"] as? String, let ayah = Int(aya) {
+                out[ayah] = cleaned
+            } else if let aya = item["aya"] as? Int {
+                out[aya] = cleaned
+            } else if let id = item["id"] as? String, let ayah = Int(id) {
+                out[ayah] = cleaned
+            } else if let id = item["id"] as? Int {
+                out[id] = cleaned
+            }
+        }
+        // Incomplete (some ayahs missing or empty) counts as failure:
+        // a partial Korean map would show English for the missing ayahs.
+        guard out.count == result.count else { throw QuranApiError.decoding(url) }
+        return out
+    }
+
+    /// Last-resort Korean text: AlQuran Cloud ko.korean edition.
+    /// Same shape as the Urdu fetch below.
+    private func fetchKoreanAlQuranCloud(surahNumber: Int) async throws -> [Int: String] {
+        let surah = min(max(surahNumber, 1), 114)
+        let url = "https://api.alquran.cloud/v1/surah/\(surah)/ko.korean"
+        let json = try await getJSON(url)
+        guard let data = json["data"] as? [String: Any],
+              let ayahs = data["ayahs"] as? [[String: Any]] else {
+            throw QuranApiError.decoding(url)
+        }
+        var out: [Int: String] = [:]
+        for a in ayahs {
+            if let n = a["numberInSurah"] as? Int, let text = a["text"] as? String {
+                let cleaned = Self.cleanHtmlText(text)
+                if !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    out[n] = cleaned
                 }
             }
         }
+        guard !out.isEmpty else { throw QuranApiError.decoding(url) }
         return out
     }
 

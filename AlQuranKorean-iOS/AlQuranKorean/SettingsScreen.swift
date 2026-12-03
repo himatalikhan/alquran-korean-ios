@@ -132,7 +132,7 @@ struct SettingsScreen: View {
                     HStack {
                         Text(settings.language.versionLabel)
                         Spacer()
-                        Text("1.0 (2)")
+                        Text("1.0 (3)")
                             .foregroundStyle(.secondary)
                     }
                     Text(settings.language.aboutText)

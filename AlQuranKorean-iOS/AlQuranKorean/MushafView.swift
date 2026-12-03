@@ -125,16 +125,16 @@ struct MushafView: View {
                 Button {
                     if let first = page.ayahNumbers.first { onPlayFromAyah(first) }
                 } label: {
-                    Label("Play this page", systemImage: "play.fill")
+                    Label(settings.language.playThisPageLabel, systemImage: "play.fill")
                         .font(.caption.weight(.semibold))
                 }
                 Spacer()
                 if let playing = audio.currentAyah, page.ayahNumbers.contains(playing) {
-                    Text("Playing ayah \(playing)")
+                    Text(settings.language.playingAyahLabel(playing))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.emerald)
                 }
-                Text("Page \(page.id + 1) of \(pages.count)")
+                Text(settings.language.pageOfLabel(page.id + 1, total: pages.count))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button {

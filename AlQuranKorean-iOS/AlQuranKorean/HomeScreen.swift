@@ -28,6 +28,7 @@ struct HomeScreen: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                languageHeader
                 continueReadingCard
                 filterChips
                 List(filteredSurahs) { surah in
@@ -47,6 +48,45 @@ struct HomeScreen: View {
                 ReaderScreen(surah: surah)
             }
         }
+    }
+
+    /// Interface-language switcher (build 3): the title row from the
+    /// reference image — القرآن الكريم / 성 꾸란 — with the three
+    /// language pills below it. Tapping a pill sets settings.language,
+    /// which drives the WHOLE interface: every label, menu and button
+    /// in every screen re-renders in that language at once (all UI
+    /// strings come from settings.language), and the choice is saved
+    /// by AppSettings.language's didSet. The Settings picker binds to
+    /// the same value, so the two stay in sync.
+    private var languageHeader: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Text("성 꾸란")
+                    .font(.system(size: 22, weight: .bold))
+                Spacer()
+                Text("القرآن الكريم")
+                    .font(.system(size: 22, weight: .bold))
+            }
+            HStack(spacing: 8) {
+                ForEach(AppLanguage.allCases) { lang in
+                    Button {
+                        settings.language = lang
+                    } label: {
+                        Text(lang.nativeLabel)
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(settings.language == lang ? Color.orange : Color.secondary.opacity(0.15), in: Capsule())
+                            .foregroundStyle(settings.language == lang ? .white : .primary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(lang.nativeLabel)
+                }
+                Spacer()
+            }
+        }
+        .padding(.horizontal)
+        .padding(.top, 8)
     }
 
     private var continueReadingCard: some View {

@@ -237,6 +237,17 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     var translationAudioLabel: String {
         switch self { case .korean: return "번역 오디오"; case .urdu: return "ترجمے کی آڈیو"; case .english: return "translation audio" }
     }
+    // Mushaf view footer labels (build 3): these were hardcoded English —
+    // the header language switch must change them too, like everything else.
+    var playThisPageLabel: String {
+        switch self { case .korean: return "이 페이지 재생"; case .urdu: return "یہ صفحہ چلائیں"; case .english: return "Play this page" }
+    }
+    func playingAyahLabel(_ ayah: Int) -> String {
+        switch self { case .korean: return "재생 중인 아야 \(ayah)"; case .urdu: return "آیت \(ayah) چل رہی ہے"; case .english: return "Playing ayah \(ayah)" }
+    }
+    func pageOfLabel(_ page: Int, total: Int) -> String {
+        switch self { case .korean: return "\(page)/\(total) 페이지"; case .urdu: return "صفحہ \(page) از \(total)"; case .english: return "Page \(page) of \(total)" }
+    }
     var bookmarksTitle: String {
         switch self { case .korean: return "책갈피"; case .urdu: return "نشانیاں"; case .english: return "Bookmarks" }
     }
