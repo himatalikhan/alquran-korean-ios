@@ -123,16 +123,16 @@ struct SettingsScreen: View {
                     creditRow(settings.language.creditUrduTranslation, "Fateh Muhammad Jalandhry")
                     creditRow(settings.language.creditEnglishTranslation, "Mufti Taqi Usmani")
                     creditRow(settings.language.creditArabicRecitation, "Qari Abu Bakr Al-Shatri · EveryAyah")
-                    creditRow(settings.language.creditKoreanRecitation, "Qari Waheed Zafar Qasmi · Aswat Al-Islam")
-                    creditRow(settings.language.creditFullSurah, "Sheikh Saud Al-Shuraim")
-                    creditRow(settings.language.creditKoreanStream, "Recorded 2000 · streamed from the app's R2 URL, as in the Android build")
+                    creditRow(settings.language.creditKoreanRecitation, "Qari Waheed Zafar Qasmi + Korean · Aswat Al-Islam")
+                    creditRow(settings.language.creditFullSurah, "Sheikh Saud Al-Shuraim + Korean · R2 stream")
+                    creditRow(settings.language.creditKoreanStream, "Korean translation voice recorded in 2000")
                 }
 
                 Section(settings.language.aboutSection) {
                     HStack {
                         Text(settings.language.versionLabel)
                         Spacer()
-                        Text("1.0 (1)")
+                        Text("1.0 (2)")
                             .foregroundStyle(.secondary)
                     }
                     Text(settings.language.aboutText)

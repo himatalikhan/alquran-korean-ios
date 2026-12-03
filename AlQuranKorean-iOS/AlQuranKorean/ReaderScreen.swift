@@ -20,6 +20,13 @@ struct ReaderScreen: View {
     @State private var highlightedAyah: Int?
     @State private var isFullScreen = false
     @State private var shareAyah: AyahItem?
+    /// Build 2 — transient player-bar visibility: the bar auto-hides 3 s
+    /// after it appears or after the last interaction with it, and
+    /// reappears when the user taps anywhere on the screen. Not persisted;
+    /// the Settings "Hide bottom player bar" toggle still hides it fully.
+    @State private var barAutoHidden = false
+    /// Bumped to restart the 3 s auto-hide timer.
+    @State private var barTimerToken = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,7 +59,18 @@ struct ReaderScreen: View {
                                     onBookmark: { bookmarks.toggle(surah: surah.number, ayah: ayah.ayahNumber, arabicText: ayah.arabicUthmani) },
                                     onPlayFromHere: { Task { await startPlayback(from: ayah.ayahNumber) } },
                                     onShare: { shareAyah = ayah },
-                                    onFullScreenTap: { if settings.hidePlayerBar { settings.hidePlayerBar = false } else { isFullScreen.toggle() } }
+                                    onPlayTranslation: { lang in
+                                        let isActive = audio.isPlaying && audio.currentAyah == ayah.ayahNumber && audio.playingTranslationLanguage == lang
+                                        if isActive {
+                                            audio.stop()
+                                        } else {
+                                            Task { await audio.playTranslationOnly(surah: surah.number, ayahs: ayahs, ayah: ayah.ayahNumber, language: lang) }
+                                        }
+                                    },
+                                    onFullScreenTap: {
+                                        if settings.hidePlayerBar { settings.hidePlayerBar = false; showPlayerBar() }
+                                        else { isFullScreen.toggle(); restartBarTimer() }
+                                    }
                                 )
                                 .id(ayah.ayahNumber)
                                 .padding(.horizontal)
@@ -83,7 +101,7 @@ struct ReaderScreen: View {
                     }
                 }
                 }
-                if !isFullScreen && !settings.hidePlayerBar { playbackBar }
+                if isPlayerBarVisible { playbackBar }
             }
         }
         .navigationTitle(surah.localizedTitle(language: settings.language))
@@ -165,11 +183,12 @@ struct ReaderScreen: View {
                     Image(systemName: "ellipsis")
                 }
             }
-            // When the player bar is hidden, this brings it back — so the
-            // reader is never stuck without playback controls.
-            if settings.hidePlayerBar {
+            // When the player bar is hidden (by the Settings toggle or by
+            // the 3 s auto-hide), this brings it back — so the reader is
+            // never stuck without playback controls.
+            if settings.hidePlayerBar || barAutoHidden {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { settings.hidePlayerBar = false } label: {
+                    Button { settings.hidePlayerBar = false; showPlayerBar() } label: {
                         Image(systemName: "music.note")
                     }
                     .accessibilityLabel(settings.language.showPlayerLabel)
@@ -202,6 +221,49 @@ struct ReaderScreen: View {
             }
         }
         .task { await load() }
+        .task(id: barTimerToken) {
+            // Auto-hide the player bar 3 s after it appears or after the
+            // last interaction with it. Tapping anywhere on the screen (or
+            // starting playback) shows it again and restarts this timer.
+            guard isPlayerBarVisible else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled { barAutoHidden = true }
+        }
+        .onChange(of: audio.isPlaying) { _, playing in
+            if playing { showPlayerBar() }
+        }
+        .onChange(of: audio.currentSurah) { _, surah in
+            if surah != nil { showPlayerBar() }
+        }
+        .onChange(of: isFullScreen) { _, _ in restartBarTimer() }
+        .onChange(of: settings.hidePlayerBar) { _, hidden in
+            if !hidden { showPlayerBar() }
+        }
+        // Tap anywhere reveals the bar while it is auto-hidden. The
+        // high-priority gesture swallows that tap, so revealing the bar
+        // never also turns a page, toggles full-screen, or presses a
+        // button underneath. It is only attached while the bar is hidden.
+        .modifier(BarRevealTap(
+            isActive: barAutoHidden && !settings.hidePlayerBar && !isFullScreen,
+            onReveal: { showPlayerBar() }
+        ))
+    }
+
+    /// The player bar, honouring the Settings toggle, full-screen mode,
+    /// and the 3 s auto-hide.
+    private var isPlayerBarVisible: Bool {
+        !isFullScreen && !settings.hidePlayerBar && !barAutoHidden
+    }
+
+    /// Show the bar and restart the 3 s auto-hide timer.
+    private func showPlayerBar() {
+        barAutoHidden = false
+        barTimerToken += 1
+    }
+
+    /// Restart the auto-hide timer (call on any interaction with the bar).
+    private func restartBarTimer() {
+        if isPlayerBarVisible { barTimerToken += 1 }
     }
 
     private func load() async {
@@ -229,6 +291,7 @@ struct ReaderScreen: View {
     }
 
     private func startPlayback(from ayah: Int) async {
+        showPlayerBar()
         await audio.playVerseSync(surah: surah.number, ayahs: ayahs, startAyah: ayah, mode: settings.recitationMode)
         highlightedAyah = ayah
     }
@@ -237,7 +300,7 @@ struct ReaderScreen: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 10) {
-                Button { audio.playPrevious() } label: {
+                Button { audio.playPrevious(); restartBarTimer() } label: {
                     Image(systemName: "backward.fill").font(.title3)
                 }
                 Button {
@@ -246,12 +309,22 @@ struct ReaderScreen: View {
                     } else {
                         audio.togglePlayPause()
                     }
+                    restartBarTimer()
                 } label: {
                     Image(systemName: audio.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                         .font(.system(size: 34))
                         .foregroundStyle(Color.emerald)
                 }
-                Button { audio.playNext() } label: {
+                // Build 2 — Stop: fully stops the recitation (audio,
+                // speech, Now Playing) instead of only pausing it. The
+                // testers had no way to stop it at all.
+                Button { audio.stop(); restartBarTimer() } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.title3)
+                        .foregroundStyle(.red)
+                }
+                .accessibilityLabel(settings.language.stopLabel)
+                Button { audio.playNext(); restartBarTimer() } label: {
                     Image(systemName: "forward.fill").font(.title3)
                 }
                 VStack(alignment: .leading, spacing: 1) {
@@ -287,10 +360,28 @@ struct ReaderScreen: View {
                 }
                 .onChange(of: settings.playbackSpeed) { _, newValue in
                     audio.playbackSpeed = newValue
+                    restartBarTimer()
                 }
             }
             .padding(.horizontal)
             .padding(.vertical, 6)
+            // Translation audio for the ayah that is playing (build 2):
+            // the same buttons as on the ayah cards, so they stay
+            // reachable from the player bar too. Hidden when nothing is
+            // playing — the card buttons cover that case.
+            if let ayah = audio.currentAyah, let item = ayahs.first(where: { $0.ayahNumber == ayah }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    barTranslationButton(.korean, item: item)
+                    barTranslationButton(.urdu, item: item)
+                    barTranslationButton(.english, item: item)
+                    Spacer()
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 6)
+            }
             if let audioError = audio.audioError {
                 Text(audioError)
                     .font(.caption)
@@ -300,6 +391,63 @@ struct ReaderScreen: View {
             }
         }
         .background(.bar)
+    }
+
+    /// One translation-audio button in the player bar, for the ayah that
+    /// is playing. Shown only when that translation text exists. Tapping
+    /// it while it plays stops it; otherwise it plays that ayah's
+    /// translation once in that language.
+    @ViewBuilder
+    private func barTranslationButton(_ language: AppLanguage, item: AyahItem) -> some View {
+        let text: String
+        switch language {
+        case .korean: text = item.koreanTranslation
+        case .urdu: text = item.urduTranslation
+        case .english: text = item.englishTranslation
+        }
+        if !text.isEmpty {
+            let isActive = audio.isPlaying && audio.currentAyah == item.ayahNumber && audio.playingTranslationLanguage == language
+            Button {
+                if isActive {
+                    audio.stop()
+                } else {
+                    Task { await audio.playTranslationOnly(surah: surah.number, ayahs: ayahs, ayah: item.ayahNumber, language: language) }
+                }
+                restartBarTimer()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: isActive ? "stop.fill" : "speaker.wave.2.fill").font(.caption2)
+                    Text(language.nativeLabel)
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(isActive ? Color.emerald : Color.secondary.opacity(0.15), in: Capsule())
+                .foregroundStyle(isActive ? .white : .primary)
+            }
+            .accessibilityLabel("\(language.nativeLabel) \(settings.language.translationAudioLabel)")
+        }
+    }
+}
+
+// MARK: - Tap to reveal the auto-hidden player bar
+
+/// While the player bar is auto-hidden, a high-priority tap gesture over
+/// the reader swallows the tap that reveals the bar — so that tap never
+/// also turns a Mushaf page, toggles full-screen, or presses a button
+/// underneath. Only attached while the bar is hidden.
+private struct BarRevealTap: ViewModifier {
+    let isActive: Bool
+    let onReveal: () -> Void
+
+    func body(content: Content) -> some View {
+        if isActive {
+            content.highPriorityGesture(
+                TapGesture().onEnded { onReveal() }
+            )
+        } else {
+            content
+        }
     }
 }
 
@@ -313,9 +461,11 @@ struct AyahCard: View {
     let onBookmark: () -> Void
     let onPlayFromHere: () -> Void
     var onShare: (() -> Void)? = nil
+    var onPlayTranslation: ((AppLanguage) -> Void)? = nil
     var onFullScreenTap: (() -> Void)? = nil
 
     @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var audio: AudioService
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
@@ -385,6 +535,16 @@ struct AyahCard: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                // Translation audio (build 2): play this ayah's translation
+                // in Korean / Urdu / English without opening Settings.
+                // Each button shows only when that translation text exists.
+                HStack(spacing: 8) {
+                    translationButton(.korean)
+                    translationButton(.urdu)
+                    translationButton(.english)
+                    Spacer()
+                }
+                .padding(.top, 2)
             }
         }
         .padding()
@@ -392,6 +552,34 @@ struct AyahCard: View {
             isHighlighted ? Color.emerald.opacity(0.18) : Color.secondary.opacity(0.07),
             in: RoundedRectangle(cornerRadius: 14)
         )
+    }
+
+    /// One translation-audio button on an ayah card. Tapping it while
+    /// that translation plays stops it; otherwise it plays this ayah's
+    /// translation once in that language.
+    @ViewBuilder
+    private func translationButton(_ language: AppLanguage) -> some View {
+        let text: String
+        switch language {
+        case .korean: text = ayah.koreanTranslation
+        case .urdu: text = ayah.urduTranslation
+        case .english: text = ayah.englishTranslation
+        }
+        if !text.isEmpty {
+            let isActive = audio.isPlaying && audio.currentAyah == ayah.ayahNumber && audio.playingTranslationLanguage == language
+            Button { onPlayTranslation?(language) } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: isActive ? "stop.fill" : "play.fill").font(.caption2)
+                    Text(language.nativeLabel)
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(isActive ? Color.emerald : Color.secondary.opacity(0.15), in: Capsule())
+                .foregroundStyle(isActive ? .white : .primary)
+            }
+            .accessibilityLabel("\(language.nativeLabel) \(settings.language.translationAudioLabel)")
+        }
     }
 
     private var translationFontSize: Double {

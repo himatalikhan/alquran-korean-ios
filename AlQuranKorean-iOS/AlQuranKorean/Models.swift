@@ -231,6 +231,12 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     var speedLabel: String {
         switch self { case .korean: return "속도"; case .urdu: return "رفتار"; case .english: return "Speed" }
     }
+    var stopLabel: String {
+        switch self { case .korean: return "정지"; case .urdu: return "روکیں"; case .english: return "Stop" }
+    }
+    var translationAudioLabel: String {
+        switch self { case .korean: return "번역 오디오"; case .urdu: return "ترجمے کی آڈیو"; case .english: return "translation audio" }
+    }
     var bookmarksTitle: String {
         switch self { case .korean: return "책갈피"; case .urdu: return "نشانیاں"; case .english: return "Bookmarks" }
     }
@@ -535,8 +541,8 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
         case .bilingualVerseSync: return "아랍어+번역"
         case .arabicVerseSync: return "아랍어 (알 샤트리)"
         case .koreanVerseSync: return "번역 낭송"
-        case .aswatFullSurah: return "한국어 (Aswat)"
-        case .saudAlShuraimFullSurah: return "사우드 알 슈라임"
+        case .aswatFullSurah: return "와히드 + 한국어"
+        case .saudAlShuraimFullSurah: return "사우드 + 한국어"
         }
     }
     var title: String { localizedTitle(language: .english) }
@@ -552,12 +558,12 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
         case (.koreanVerseSync, .korean): return "번역 낭송"
         case (.koreanVerseSync, .urdu): return "ترجمہ کی تلاوت"
         case (.koreanVerseSync, .english): return "Translation Verse Sync"
-        case (.aswatFullSurah, .korean): return "한국어 전체 수라"
-        case (.aswatFullSurah, .urdu): return "کورین مکمل سورہ"
-        case (.aswatFullSurah, .english): return "Korean Full Surah"
-        case (.saudAlShuraimFullSurah, .korean): return "사우드 알 슈라임"
-        case (.saudAlShuraimFullSurah, .urdu): return "سعود الشریم"
-        case (.saudAlShuraimFullSurah, .english): return "Saud Al-Shuraim"
+        case (.aswatFullSurah, .korean): return "와히드 + 한국어"
+        case (.aswatFullSurah, .urdu): return "وحید + کورین"
+        case (.aswatFullSurah, .english): return "Waheed + Korean"
+        case (.saudAlShuraimFullSurah, .korean): return "사우드 + 한국어"
+        case (.saudAlShuraimFullSurah, .urdu): return "سعود + کورین"
+        case (.saudAlShuraimFullSurah, .english): return "Saud + Korean"
         }
     }
     var reciterLabel: String {
@@ -565,8 +571,8 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
         case .bilingualVerseSync: return "Abu Bakr Al-Shatri"
         case .arabicVerseSync: return "Abu Bakr Al-Shatri"
         case .koreanVerseSync: return "Translation voice"
-        case .aswatFullSurah: return "Waheed Zafar Qasmi"
-        case .saudAlShuraimFullSurah: return "Saud Al-Shuraim"
+        case .aswatFullSurah: return "Waheed Zafar Qasmi + Korean"
+        case .saudAlShuraimFullSurah: return "Saud Al-Shuraim + Korean"
         }
     }
 }

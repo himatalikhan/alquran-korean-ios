@@ -1,7 +1,9 @@
 // AudioService.swift
 // Port of Android QuranAudioController / QuranMediaPlaybackService (ExoPlayer -> AVPlayer).
-// Per-ayah Arabic (EveryAyah, Abu Bakr Al-Shatri), full-surah Korean/Aswat + Saud Al-Shuraim
-// from the user's own R2 stream, verse-sync via Quran.com chapter-recitation timings.
+// Per-ayah Arabic (EveryAyah, Abu Bakr Al-Shatri), full-surah "Saud + Korean"
+// (the user's own R2 stream: Saud Al-Shuraim + his Korean recording) and
+// "Waheed + Korean" (Aswat originals: Waheed Zafar Qasmi + the same Korean
+// recording), verse-sync via Quran.com chapter-recitation timings.
 // Background audio: UIBackgroundModes audio in Info.plist; Now Playing via MPNowPlayingInfoCenter.
 
 import Foundation
@@ -19,6 +21,10 @@ final class AudioService: ObservableObject {
     @Published private(set) var mode: RecitationMode = .bilingualVerseSync
     @Published private(set) var isLoading = false
     @Published private(set) var audioError: String?
+    /// Language of a one-shot translation playback (reader-screen /
+    /// player-bar translation buttons, build 2); nil for all other
+    /// playback, so the UI can show which translation is playing.
+    @Published private(set) var playingTranslationLanguage: AppLanguage?
     private var playbackGeneration = 0
     /// Hifz repeat session state (settings live in AppSettings).
     /// repeatAyahPlays = times the current ayah has finished in .oneAyah
@@ -98,6 +104,13 @@ final class AudioService: ObservableObject {
         }
         center.previousTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.playPrevious() }
+            return .success
+        }
+        // Lock-screen / Control Center stop (build 2): the tester had no
+        // way to stop the recitation at all, so stop must be reachable
+        // from everywhere playback can be heard.
+        center.stopCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.stop() }
             return .success
         }
     }
@@ -380,30 +393,137 @@ final class AudioService: ObservableObject {
         translationPlayer.pause()
     }
 
+    // MARK: - One-shot translation playback (build 2)
+
+    /// Play one ayah's translation audio in the given language, once.
+    /// Used by the translation buttons on the reader screen and in the
+    /// player bar. Stops any recitation first, then plays only that
+    /// translation and stops again when it finishes — it never advances
+    /// to the next ayah.
+    func playTranslationOnly(surah: Int, ayahs: [AyahItem], ayah: Int, language: AppLanguage) async {
+        stop()
+        self.ayahs = ayahs
+        self.mode = .koreanVerseSync
+        self.currentSurah = surah
+        self.currentAyah = ayah
+        self.playingTranslationLanguage = language
+        isLoading = true
+        let voice = voiceForTranslation(language: language)
+        await playTranslationOneShot(surah: surah, ayah: ayah, voice: voice, language: language)
+        isLoading = false
+    }
+
+    /// Recorded voice for a translation language: the voice chosen in
+    /// Settings when it reads that language, else the default recorded
+    /// voice for the language (Shamshad Ali Khan for Urdu, Ibrahim Walk
+    /// for English, QuranEnc for Korean — which falls back to the device
+    /// voice, since QuranEnc hosts no Korean translation audio).
+    private func voiceForTranslation(language: AppLanguage) -> TranslationVoice {
+        let chosen = settings.translationVoice
+        if chosen != .device && chosen.language == language { return chosen }
+        switch language {
+        case .urdu: return .urduShamshad
+        case .english: return .englishIbrahimWalk
+        case .korean: return .koreanQuranEnc
+        }
+    }
+
+    /// Play one recorded translation file (or read it aloud with the
+    /// device voice when no recording exists), then stop. A failed file
+    /// falls back to the device voice instead of stalling or playing
+    /// silently — the same rule as the verse-sync translation voice.
+    private func playTranslationOneShot(surah: Int, ayah: Int, voice: TranslationVoice, language: AppLanguage) async {
+        if voice == .device {
+            await speakTranslation(surah: surah, ayah: ayah, language: language)
+            stop()
+            return
+        }
+        if voice == .koreanQuranEnc {
+            await probeTranslationAudioIfNeeded()
+            if translationAudioAvailable == false {
+                await speakTranslation(surah: surah, ayah: ayah, language: language)
+                stop()
+                return
+            }
+        }
+        guard let url = QuranApiService.buildTranslationVoiceURL(
+            voice: voice, editionKey: settings.koreanEdition.apiKey, surahNumber: surah, ayahNumber: ayah) else {
+            await speakTranslation(surah: surah, ayah: ayah, language: language)
+            stop()
+            return
+        }
+        removeNotificationObservers()
+        let item = AVPlayerItem(url: url)
+        statusObservation?.invalidate()
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if observed.status == .failed {
+                    await self.speakTranslation(surah: surah, ayah: ayah, language: language)
+                    self.stop()
+                }
+            }
+        }
+        player = AVPlayer(playerItem: item)
+        player?.defaultRate = Float(playbackSpeed)
+        player?.play()
+        player?.rate = Float(playbackSpeed)
+        isPlaying = true
+        updateNowPlaying(surah: SurahCatalog.surah(number: surah), ayah: ayah)
+        observeNotification(name: .AVPlayerItemDidPlayToEndTime, object: item) { [weak self] _ in
+            Task { @MainActor in self?.stop() }
+        }
+    }
+
     // MARK: - Full-surah playback with verse-sync timings
 
     private func playFullSurah(surah: Int, startAyah: Int) async {
         removeNotificationObservers()
-        let url: URL?
+        // Build 2 — the two full-surah modes were swapped:
+        // "Saud + Korean" is the R2 file: Saud Al-Shuraim's Arabic +
+        // Zubair's own Korean recording (2000). It is a DIFFERENT Saud
+        // recording from quranicaudio's, so Quran.com Saud timings do NOT
+        // match it: no timings, no seeking, no ayah highlight here.
+        // "Waheed + Korean" is the Aswat original: Waheed Zafar Qasmi's
+        // Arabic + the same Korean recording. No timings exist for Waheed
+        // anywhere, so it plays without sync too. Surah 2 comes in 4 parts
+        // on Aswat and is queued in order.
+        let urls: [URL]
         if mode == .saudAlShuraimFullSurah {
-            url = QuranApiService.buildSaudSurahAudioURL(surahNumber: surah)
+            urls = QuranApiService.buildSurahAudioURL(surahNumber: surah).map { [$0] } ?? []
         } else {
-            url = QuranApiService.buildSurahAudioURL(surahNumber: surah)
+            urls = QuranApiService.buildAswatSurahAudioURLs(surahNumber: surah)
         }
-        guard let url else { return }
-        // Timings exist only for the Quran.com reciters (Saud is id 10).
-        // The Aswat/Waheed full-surah file has no timings: highlight and
-        // seek stay off rather than following another reciter's timings.
-        if mode == .saudAlShuraimFullSurah {
-            timings = (try? await QuranApiService.shared.fetchReciterVerseTimings(surahNumber: surah)) ?? []
+        guard !urls.isEmpty else {
+            audioError = "Audio file not found for this surah"
+            isLoading = false
+            return
+        }
+        timings = []
+        let items = urls.map { AVPlayerItem(url: $0) }
+        let firstItem = items[0]
+        let lastItem = items[items.count - 1]
+        if urls.count > 1 {
+            player = AVQueuePlayer(items: items)
         } else {
-            timings = []
+            player = AVPlayer(playerItem: firstItem)
         }
-        let item = AVPlayerItem(url: url)
-        player = AVPlayer(playerItem: item)
+        // A file that cannot load (network blocked, host unreachable)
+        // must show its error instead of playing silently forever.
+        statusObservation?.invalidate()
+        statusObservation = firstItem.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if observed.status == .failed {
+                    self.isPlaying = false
+                    self.audioError = observed.error?.localizedDescription ?? "Audio failed to load"
+                }
+            }
+        }
         player?.defaultRate = Float(playbackSpeed)
         player?.play()
-        // Seek to the start ayah using timings when available.
+        // Seek to the start ayah using timings when available (none for
+        // these two modes, so playback starts at the file's beginning).
         if startAyah > 1, let t = timings.first(where: { $0.ayahNumber == startAyah }) {
             await player?.seek(to: CMTime(seconds: Double(t.timestampFromMs) / 1000.0, preferredTimescale: 1000))
         }
@@ -412,7 +532,7 @@ final class AudioService: ObservableObject {
         currentAyah = startAyah
         updateNowPlaying(surah: SurahCatalog.surah(number: surah), ayah: startAyah)
         addTimeObserver()
-        observeNotification(name: .AVPlayerItemDidPlayToEndTime, object: item) { [weak self] _ in
+        observeNotification(name: .AVPlayerItemDidPlayToEndTime, object: lastItem) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 // Full-surah modes are one file, so one ayah cannot repeat
@@ -611,6 +731,7 @@ final class AudioService: ObservableObject {
         isPlaying = false
         isLoading = false
         audioError = nil
+        playingTranslationLanguage = nil
         currentSurah = nil
         currentAyah = nil
         ayahs = []

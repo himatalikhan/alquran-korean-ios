@@ -29,6 +29,9 @@ final class QuranApiService {
     // Same constants as Android QuranApiService.Companion
     static let saudAlShuraimReciterId = 10
     static let r2BaseAudioURL = "https://pub-86d98bfd739d48929f38b0bb1bb687ae.r2.dev"
+    /// Aswat Al-Islam file host (plain http only — see the ATS exception
+    /// for aswatalislam.net in Info.plist).
+    static let aswatBaseURL = "http://www.aswatalislam.net/data2012/Quran//Quran - Qari Waheed Zafar Qasmi with KOREAN translation"
 
     private init() {
         let config = URLSessionConfiguration.default
@@ -312,21 +315,148 @@ final class QuranApiService {
 
     // MARK: - Audio URL builders (same as Android companion)
 
-    /// Saud Al-Shuraim full-surah MP3 (quranicaudio, verified live 2026-11-30).
-    /// The R2 bucket file is the Waheed Zafar Qasmi Korean recording, so Saud
-    /// must NOT use it — its timings would not match the audio.
-    static func buildSaudSurahAudioURL(surahNumber: Int) -> URL? {
-        URL(string: "https://download.quranicaudio.com/qdc/saud_ash-shuraym/murattal/\(String(format: "%03d", surahNumber)).mp3")
-    }
-
+    /// Full-surah "Saud + Korean" file: the user's own R2 mirror — Saud
+    /// Al-Shuraim's Arabic + Zubair's own Korean translation recording
+    /// (2000). It is a DIFFERENT Saud recording from quranicaudio's, so
+    /// Quran.com Saud timings do not match it and must not be used.
     static func buildSurahAudioURL(surahNumber: Int) -> URL? {
         URL(string: "\(r2BaseAudioURL)/\(String(format: "%03d", min(max(surahNumber, 1), 114))).mp3")
     }
 
-    /// Same URL serves both the user's own Korean audio (Aswat, Waheed Zafar Qasmi)
-    /// and the Saud Al-Shuraim full-surah stream in the Android build.
-    static func buildSaudAlShuraimSurahURL(surahNumber: Int) -> URL? {
-        buildSurahAudioURL(surahNumber: surahNumber)
+    /// Aswat Al-Islam originals, copied exactly from the Aswat listing
+    /// page (checked live 2026-12-03): Waheed Zafar Qasmi's Arabic +
+    /// Zubair's own Korean translation recording (2000). All 114 surahs;
+    /// only Surah 2 is split into parts. The site is plain http only —
+    /// iOS blocks it unless Info.plist allows insecure loads for
+    /// aswatalislam.net (see NSExceptionDomains).
+    static let aswatSurahNames: [Int: [String]] = [
+        1: ["The Opening"],
+        2: ["The Cow_Part01", "The Cow_Part02", "The Cow_Part03", "The Cow_Part04"],
+        3: ["The Family Of Imran"],
+        4: ["Women"],
+        5: ["The Table Spread"],
+        6: ["Cattle"],
+        7: ["The Heights"],
+        8: ["Spoils Of War"],
+        9: ["Repentance"],
+        10: ["Jonah"],
+        11: ["Hud"],
+        12: ["Joseph"],
+        13: ["The Thunder"],
+        14: ["Abraham"],
+        15: ["Al Hijr"],
+        16: ["The Bee"],
+        17: ["Children Of Israel"],
+        18: ["The Cave"],
+        19: ["Mary"],
+        20: ["Ta Ha"],
+        21: ["The Prophets"],
+        22: ["Pilgrimage"],
+        23: ["The Believers"],
+        24: ["Light"],
+        25: ["Thr Criterion"],
+        26: ["The Poets"],
+        27: ["The Ant"],
+        28: ["The Story"],
+        29: ["The Spider"],
+        30: ["The Romans"],
+        31: ["Luqman"],
+        32: ["The Prostration"],
+        33: ["The Clans"],
+        34: ["Saba"],
+        35: ["The Angels"],
+        36: ["Ya Sin"],
+        37: ["Who Set Ranks"],
+        38: ["Sad"],
+        39: ["The Troops"],
+        40: ["The Believer"],
+        41: ["Fusilat"],
+        42: ["Counsel"],
+        43: ["Ornaments Of Gold"],
+        44: ["Smoke"],
+        45: ["Crouching"],
+        46: ["Wind Curved Sandhills"],
+        47: ["Muhammad"],
+        48: ["Victory"],
+        49: ["Private Apartments"],
+        50: ["Qaf"],
+        51: ["The Winnowing Winds"],
+        52: ["The Mount"],
+        53: ["The Star"],
+        54: ["The Moon"],
+        55: ["The Beneficent"],
+        56: ["The Event"],
+        57: ["Iron"],
+        58: ["She That Disputeth"],
+        59: ["Exile"],
+        60: ["She That Is To Be Examined"],
+        61: ["The Ranks"],
+        62: ["The Congregation"],
+        63: ["The Hypocrites"],
+        64: ["Mutual Disillusion"],
+        65: ["Divorce"],
+        66: ["Banning"],
+        67: ["The Sovereignty"],
+        68: ["The Pen"],
+        69: ["The Reality"],
+        70: ["The Ascending Stairways"],
+        71: ["Noah"],
+        72: ["The Jinn"],
+        73: ["The Enshrouded One"],
+        74: ["The Cloaked One"],
+        75: ["The Rising Of The Dead"],
+        76: ["Time Or Man"],
+        77: ["Emissaries"],
+        78: ["The Tidings"],
+        79: ["Those Who Drag Forth"],
+        80: ["He Frowned"],
+        81: ["The Overthrowing"],
+        82: ["The Cleaving"],
+        83: ["Defrauding"],
+        84: ["The Sundering"],
+        85: ["The Mansions Of The Stars"],
+        86: ["The Morning Stars"],
+        87: ["The Most High"],
+        88: ["The Overwhelming"],
+        89: ["The Dawn"],
+        90: ["The City"],
+        91: ["The Sun"],
+        92: ["The Night"],
+        93: ["The Morning Hours"],
+        94: ["Solace"],
+        95: ["The Fig"],
+        96: ["The Clot"],
+        97: ["Power"],
+        98: ["The Clear Proof"],
+        99: ["The Earthquake"],
+        100: ["The Coursers"],
+        101: ["The Calamity"],
+        102: ["Rivalry In Worldly Increase"],
+        103: ["The Declining Day"],
+        104: ["The Traducer"],
+        105: ["The Elephant"],
+        106: ["Winter Of Qureysh"],
+        107: ["Small Kindness"],
+        108: ["Abundance"],
+        109: ["The Disbelievers"],
+        110: ["Succour"],
+        111: ["Palm Fiber"],
+        112: ["The Unity"],
+        113: ["The Daybreak"],
+        114: ["Man Kind"],
+    ]
+
+    /// Full-surah "Waheed + Korean" files: the Aswat Al-Islam originals
+    /// (Waheed Zafar Qasmi's Arabic + the same Korean recording). One URL
+    /// per surah — four for Surah 2, which Aswat splits into parts.
+    /// Filenames contain spaces, so they are percent-encoded here.
+    static func buildAswatSurahAudioURLs(surahNumber: Int) -> [URL] {
+        let surah = min(max(surahNumber, 1), 114)
+        return (aswatSurahNames[surah] ?? []).compactMap { name in
+            let file = "Quran Korean - Qari Waheed Zafar Qasmi - Surah \(String(format: "%03d", surah)) \(name) (quran.or.kr).mp3"
+            let raw = "\(aswatBaseURL)/\(file)"
+            return URL(string: raw.replacingOccurrences(of: " ", with: "%20"))
+        }
     }
 
     static func buildShatriEveryAyahURL(surahNumber: Int, ayahNumber: Int) -> URL? {
