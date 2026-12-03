@@ -399,11 +399,17 @@ struct ReaderScreen: View {
     /// translation once in that language.
     @ViewBuilder
     private func barTranslationButton(_ language: AppLanguage, item: AyahItem) -> some View {
-        let text: String
-        switch language {
-        case .korean: text = item.koreanTranslation
-        case .urdu: text = item.urduTranslation
-        case .english: text = item.englishTranslation
+        // NOTE: this must stay a switch EXPRESSION, not a switch
+        // statement. A switch statement inside a @ViewBuilder must
+        // produce a view in every case; one that only assigns a value
+        // fails to compile ("only concrete types can conform to
+        // protocols") — that is what broke the first Codemagic build 2
+        // run. A switch expression just produces the String, so it is
+        // legal here.
+        let text: String = switch language {
+        case .korean: item.koreanTranslation
+        case .urdu: item.urduTranslation
+        case .english: item.englishTranslation
         }
         if !text.isEmpty {
             let isActive = audio.isPlaying && audio.currentAyah == item.ayahNumber && audio.playingTranslationLanguage == language
@@ -559,11 +565,17 @@ struct AyahCard: View {
     /// translation once in that language.
     @ViewBuilder
     private func translationButton(_ language: AppLanguage) -> some View {
-        let text: String
-        switch language {
-        case .korean: text = ayah.koreanTranslation
-        case .urdu: text = ayah.urduTranslation
-        case .english: text = ayah.englishTranslation
+        // NOTE: this must stay a switch EXPRESSION, not a switch
+        // statement. A switch statement inside a @ViewBuilder must
+        // produce a view in every case; one that only assigns a value
+        // fails to compile ("only concrete types can conform to
+        // protocols") — that is what broke the first Codemagic build 2
+        // run. A switch expression just produces the String, so it is
+        // legal here.
+        let text: String = switch language {
+        case .korean: ayah.koreanTranslation
+        case .urdu: ayah.urduTranslation
+        case .english: ayah.englishTranslation
         }
         if !text.isEmpty {
             let isActive = audio.isPlaying && audio.currentAyah == ayah.ayahNumber && audio.playingTranslationLanguage == language
