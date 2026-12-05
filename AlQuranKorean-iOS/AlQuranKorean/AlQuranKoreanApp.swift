@@ -63,9 +63,12 @@ struct PlaySurahIntent: AppIntent {
     var surah: String = "Al-Baqarah"
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Play Surah") {
-            \.$surah
-        }
+        // Plain string only — every form that names the surah parameter
+        // as a key path failed in Xcode 27.2 (interpolation, explicit
+        // root type, and the builder closure all hit the same key-path
+        // inference wall). The shortcut itself is untouched: Siri still
+        // fills the surah and perform() still opens it.
+        Summary("Play Surah")
     }
 
     func perform() async throws -> some IntentResult {
