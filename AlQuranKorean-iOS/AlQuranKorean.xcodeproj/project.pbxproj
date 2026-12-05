@@ -23,6 +23,7 @@
 		98FB6CE822925767BBBA29C7 /* PrayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7396760566FC5421866B60B2 /* PrayerView.swift */; };
 		64A8D43BDAD3550BAECF6492 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F55847BFC853EA853F1C25 /* SettingsScreen.swift */; };
 		F22ACA9A5F0F57D59A7C42C5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 8FDAC884DF005B9EB58824FF /* Assets.xcassets */; };
+		C223AB7B801842ABAADC8E4E /* Amiri-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 68DBBD97FED4471A99A6E5DE /* Amiri-Regular.ttf */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -44,6 +45,7 @@
 		A7F55847BFC853EA853F1C25 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
 		8FDAC884DF005B9EB58824FF /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1F3ADB9414CF519196F335F5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		68DBBD97FED4471A99A6E5DE /* Amiri-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Amiri-Regular.ttf; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -85,6 +87,7 @@
 				A7F55847BFC853EA853F1C25 /* SettingsScreen.swift */,
 				8FDAC884DF005B9EB58824FF /* Assets.xcassets */,
 				1F3ADB9414CF519196F335F5 /* Info.plist */,
+				68DBBD97FED4471A99A6E5DE /* Amiri-Regular.ttf */,
 			);
 			path = AlQuranKorean;
 			sourceTree = "<group>";
@@ -148,6 +151,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F22ACA9A5F0F57D59A7C42C5 /* Assets.xcassets in Resources */,
+				C223AB7B801842ABAADC8E4E /* Amiri-Regular.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -186,7 +190,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_MODULES = YES;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -214,7 +218,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_MODULES = YES;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -241,7 +245,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AlQuranKorean/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -261,7 +265,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AlQuranKorean/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
