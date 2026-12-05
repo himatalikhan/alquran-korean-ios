@@ -3,6 +3,12 @@
 // Arabic Uthmani: Quran.com v4, fallback AlQuran Cloud. Korean: QuranEnc.
 // Urdu: AlQuran Cloud ur.jalandhry. English (Mufti Taqi Usmani): fawazahmed0 quran-api
 // on jsDelivr, fallback Quran.com translations. HTML/footnotes are stripped.
+// Build 5: Hindi (hi.hindi), Spanish (es.cortes), Bengali (bn.bengali) and
+// transliteration (en.transliteration) from AlQuran Cloud; tafsir from
+// Quran.com (160 Urdu, 169 English, 381 Bengali) and spa5k tafsir_api
+// (hindi/spanish-mokhtasar via jsDelivr, bengali-mokhtasar via
+// raw.githubusercontent.com); word-by-word from Quran.com v4. Only the
+// selected language's translation is fetched per surah.
 
 import Foundation
 
@@ -233,6 +239,49 @@ final class QuranApiService {
         return out
     }
 
+    // MARK: - Hindi / Spanish / Bengali (AlQuran Cloud)
+
+    /// One AlQuran Cloud surah edition, same shape as the Urdu fetch.
+    private func fetchAlQuranCloudTranslation(surahNumber: Int, edition: String) async throws -> [Int: String] {
+        let surah = min(max(surahNumber, 1), 114)
+        let url = "https://api.alquran.cloud/v1/surah/\(surah)/\(edition)"
+        let json = try await getJSON(url)
+        guard let data = json["data"] as? [String: Any],
+              let ayahs = data["ayahs"] as? [[String: Any]] else {
+            throw QuranApiError.decoding(url)
+        }
+        var out: [Int: String] = [:]
+        for a in ayahs {
+            if let n = a["numberInSurah"] as? Int, let text = a["text"] as? String {
+                out[n] = Self.cleanHtmlText(text)
+            }
+        }
+        return out
+    }
+
+    /// Hindi — Suhel Farooq Khan and Saifur Rahman Nadwi (verified live 2026-12-05).
+    func fetchHindiTranslation(surahNumber: Int) async throws -> [Int: String] {
+        try await fetchAlQuranCloudTranslation(surahNumber: surahNumber, edition: "hi.hindi")
+    }
+
+    /// Spanish — Julio Cortes (verified live 2026-12-05).
+    func fetchSpanishTranslation(surahNumber: Int) async throws -> [Int: String] {
+        try await fetchAlQuranCloudTranslation(surahNumber: surahNumber, edition: "es.cortes")
+    }
+
+    /// Bengali — Muhiuddin Khan (verified live 2026-12-05).
+    func fetchBengaliTranslation(surahNumber: Int) async throws -> [Int: String] {
+        try await fetchAlQuranCloudTranslation(surahNumber: surahNumber, edition: "bn.bengali")
+    }
+
+    // MARK: - Transliteration (one shared Roman line)
+
+    /// AlQuran Cloud en.transliteration — the single Roman line shown under
+    /// each ayah when the transliteration toggle is on (off by default).
+    func fetchTransliteration(surahNumber: Int) async throws -> [Int: String] {
+        try await fetchAlQuranCloudTranslation(surahNumber: surahNumber, edition: "en.transliteration")
+    }
+
     // MARK: - English (Mufti Taqi Usmani)
 
     func fetchEnglishTaqiUsmani(surahNumber: Int) async throws -> [Int: String] {
@@ -296,35 +345,160 @@ final class QuranApiService {
         }
     }
 
-    // MARK: - Full surah (bilingual, merged)
+    // MARK: - Tafsir (build 5)
 
-    /// Fetches Arabic + Korean + (optionally) Urdu/English and merges into AyahItems.
-    func fetchBilingualSurah(
+    /// Tafsir for one ayah in the interface language, or nil when there is
+    /// none. Korean has no tafsir source anywhere (checked 2026-12-05), so
+    /// it always returns nil and the app shows no tafsir button for Korean.
+    /// Quran.com text is Markdown-ish (## headings) — headings are stripped.
+    func fetchTafsir(surahNumber: Int, ayahNumber: Int, language: AppLanguage) async -> String? {
+        let surah = min(max(surahNumber, 1), 114)
+        let ayah = max(ayahNumber, 1)
+        switch language {
+        case .korean:
+            return nil
+        case .urdu, .english, .bengali:
+            let resourceId: Int
+            switch language {
+            case .urdu: resourceId = 160      // Ibn Kathir (Urdu)
+            case .english: resourceId = 169   // Ibn Kathir (Abridged)
+            default: resourceId = 381         // Fathul Majid (Bengali)
+            }
+            let url = "https://api.quran.com/api/v4/tafsirs/\(resourceId)/by_ayah/\(surah):\(ayah)"
+            if let json = try? await getJSON(url),
+               let tafsir = json["tafsir"] as? [String: Any],
+               let text = tafsir["text"] as? String {
+                let cleaned = Self.cleanHtmlText(text)
+                    .replacingOccurrences(of: "(?m)^#{1,6}\\s+", with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty { return cleaned }
+            }
+            // Bengali fallback: spa5k bengali-mokhtasar (jsDelivr 403s on
+            // this package, so it comes from raw.githubusercontent.com).
+            if language == .bengali {
+                return await fetchSpa5kTafsir(surah: surah, ayah: ayah, slug: "bengali-mokhtasar", viaJsDelivr: false)
+            }
+            return nil
+        case .hindi:
+            return await fetchSpa5kTafsir(surah: surah, ayah: ayah, slug: "hindi-mokhtasar", viaJsDelivr: true)
+        case .spanish:
+            return await fetchSpa5kTafsir(surah: surah, ayah: ayah, slug: "spanish-mokhtasar", viaJsDelivr: true)
+        }
+    }
+
+    /// One ayah from spa5k tafsir_api: { "text": "...", "ayah": N, "surah": N }.
+    /// Plain text, no HTML. Verified live 2026-12-05 for 2:255 in all three.
+    private func fetchSpa5kTafsir(surah: Int, ayah: Int, slug: String, viaJsDelivr: Bool) async -> String? {
+        let base = viaJsDelivr
+            ? "https://cdn.jsdelivr.net/gh/spa5k/tafsir_api@main/tafsir"
+            : "https://raw.githubusercontent.com/spa5k/tafsir_api/main/tafsir"
+        let url = "\(base)/\(slug)/\(surah)/\(ayah).json"
+        guard let json = try? await getJSON(url),
+              let text = json["text"] as? String else { return nil }
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    // MARK: - Word-by-word (build 5)
+
+    /// One word's meaning for the tap-a-word view. The Quran.com v4 words
+    /// endpoint returns per-word Uthmani text, translation and
+    /// transliteration; the end-of-ayah ornament word is filtered out.
+    struct WordMeaning: Hashable {
+        let text: String
+        let translation: String
+        let transliteration: String
+    }
+
+    /// Word meanings for a whole surah, keyed by ayah number. Native word
+    /// translations exist for Urdu, English, Hindi and Bengali (verified
+    /// live 2026-12-05); Spanish and Korean have none, so callers must not
+    /// offer word-by-word for those languages.
+    func fetchWordByWord(surahNumber: Int, language: AppLanguage) async throws -> [Int: [WordMeaning]] {
+        let surah = min(max(surahNumber, 1), 114)
+        let langCode: String
+        switch language {
+        case .urdu: langCode = "ur"
+        case .english: langCode = "en"
+        case .hindi: langCode = "hi"
+        case .bengali: langCode = "bn"
+        default: throw QuranApiError.decoding("word-by-word not available for \(language.rawValue)")
+        }
+        let url = "https://api.quran.com/api/v4/verses/by_chapter/\(surah)?words=true&word_fields=text_uthmani,translation,transliteration&language=\(langCode)&per_page=300"
+        let json = try await getJSON(url)
+        guard let verses = json["verses"] as? [[String: Any]] else {
+            throw QuranApiError.decoding(url)
+        }
+        var out: [Int: [WordMeaning]] = [:]
+        for v in verses {
+            guard let key = v["verse_key"] as? String,
+                  let ayah = Int(key.split(separator: ":").last ?? ""),
+                  let words = v["words"] as? [[String: Any]] else { continue }
+            var meanings: [WordMeaning] = []
+            for w in words {
+                if (w["char_type_name"] as? String) == "end" { continue }
+                guard let text = w["text_uthmani"] as? String, !text.isEmpty else { continue }
+                let translation = (w["translation"] as? [String: Any])?["text"] as? String ?? ""
+                let transliteration = (w["transliteration"] as? [String: Any])?["text"] as? String ?? ""
+                meanings.append(WordMeaning(text: text, translation: translation, transliteration: transliteration))
+            }
+            if !meanings.isEmpty { out[ayah] = meanings }
+        }
+        return out
+    }
+
+    // MARK: - Full surah (selected language only, merged)
+
+    /// Fetches Arabic + ONLY the selected language's translation and merges
+    /// into AyahItems (build 5: the old bilingual fetch loaded Korean plus
+    /// Urdu/English together; now one language is fetched per surah, so a
+    /// language switch in the reader reloads with the new language).
+    func fetchSurah(
         surahNumber: Int,
         edition: KoreanEdition,
-        includeUrdu: Bool,
-        includeEnglish: Bool
+        language: AppLanguage
     ) async throws -> [AyahItem] {
         let surah = min(max(surahNumber, 1), 114)
         async let arabic = fetchUthmaniArabic(surahNumber: surah)
-        async let korean = fetchKoreanTranslation(surahNumber: surah, edition: edition)
-        let (arabicMap, koreanMap) = try await (arabic, korean)
-        var urduMap: [Int: String] = [:]
-        var englishMap: [Int: String] = [:]
-        if includeUrdu { urduMap = (try? await fetchUrduJalandhry(surahNumber: surah)) ?? [:] }
-        if includeEnglish { englishMap = (try? await fetchEnglishTaqiUsmani(surahNumber: surah)) ?? [:] }
+        let arabicMap = try await arabic
+        var translationMap: [Int: String] = [:]
+        switch language {
+        case .korean:
+            // Korean failure fails the load (as before): a surah must never
+            // silently show another language's text in place of Korean.
+            translationMap = try await fetchKoreanTranslation(surahNumber: surah, edition: edition)
+        case .urdu:
+            translationMap = (try? await fetchUrduJalandhry(surahNumber: surah)) ?? [:]
+        case .english:
+            translationMap = (try? await fetchEnglishTaqiUsmani(surahNumber: surah)) ?? [:]
+        case .hindi:
+            translationMap = (try? await fetchHindiTranslation(surahNumber: surah)) ?? [:]
+        case .spanish:
+            translationMap = (try? await fetchSpanishTranslation(surahNumber: surah)) ?? [:]
+        case .bengali:
+            translationMap = (try? await fetchBengaliTranslation(surahNumber: surah)) ?? [:]
+        }
         let info = SurahCatalog.surah(number: surah)
         let count = info?.ayahCount ?? (arabicMap.keys.max() ?? 0)
         return (1...max(count, 1)).map { ayah in
-            AyahItem(
+            var item = AyahItem(
                 surahNumber: surah,
                 ayahNumber: ayah,
                 arabicUthmani: arabicMap[ayah] ?? "",
-                koreanTranslation: koreanMap[ayah] ?? "",
-                urduTranslation: urduMap[ayah] ?? "",
-                englishTranslation: englishMap[ayah] ?? "",
+                koreanTranslation: "",
+                urduTranslation: "",
+                englishTranslation: "",
                 translationEdition: edition.apiKey
             )
+            switch language {
+            case .korean: item.koreanTranslation = translationMap[ayah] ?? ""
+            case .urdu: item.urduTranslation = translationMap[ayah] ?? ""
+            case .english: item.englishTranslation = translationMap[ayah] ?? ""
+            case .hindi: item.hindiTranslation = translationMap[ayah] ?? ""
+            case .spanish: item.spanishTranslation = translationMap[ayah] ?? ""
+            case .bengali: item.bengaliTranslation = translationMap[ayah] ?? ""
+            }
+            return item
         }
     }
 
@@ -398,7 +572,7 @@ final class QuranApiService {
 
     /// Per-ayah translation-voice audio URL for the selected voice.
     /// EveryAyah folders verified live 2026-11-30 (001001.mp3 = HTTP 200):
-    /// Urdu Shamshad Ali Khan, Urdu Farhat Hashmi, English Ibrahim Walk.
+    /// Urdu Shamshad Ali Khan, English Ibrahim Walk. (Farhat Hashmi removed in build 5.)
     static func buildTranslationVoiceURL(voice: TranslationVoice, editionKey: String, surahNumber: Int, ayahNumber: Int) -> URL? {
         switch voice {
         case .device: return nil

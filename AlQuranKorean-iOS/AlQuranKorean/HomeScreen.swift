@@ -9,6 +9,10 @@ struct HomeScreen: View {
     @State private var searchText = ""
     @State private var filter: RevelationType? = nil
     @State private var selectedSurah: SurahInfo?
+    /// Build 5 — Juzz jump: the picker sheet, and the ayah the reader
+    /// should land on (1 for a plain surah tap, the juz start otherwise).
+    @State private var showJuzzPicker = false
+    @State private var jumpAyah = 1
 
     private var filteredSurahs: [SurahInfo] {
         var list = SurahCatalog.allSurahs
@@ -31,8 +35,10 @@ struct HomeScreen: View {
                 languageHeader
                 continueReadingCard
                 filterChips
+                juzzJumpButton
                 List(filteredSurahs) { surah in
                     Button {
+                        jumpAyah = 1
                         selectedSurah = surah
                     } label: {
                         SurahRow(surah: surah, language: settings.language)
@@ -45,8 +51,22 @@ struct HomeScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: settings.language.searchPrompt)
             .navigationDestination(item: $selectedSurah) { surah in
-                ReaderScreen(surah: surah)
+                ReaderScreen(surah: surah, startAyah: jumpAyah)
             }
+            .sheet(isPresented: $showJuzzPicker) {
+                JuzzPickerSheet(
+                    title: juzzPickerTitle,
+                    name: { juz in juzzDisplayName(juz) },
+                    onSelect: { juz in
+                        if let start = SurahCatalog.juzStart(juz: juz) {
+                            jumpAyah = start.ayah
+                            selectedSurah = SurahCatalog.surah(number: start.surah)
+                        }
+                        showJuzzPicker = false
+                    }
+                )
+            }
+            .onAppear { openSiriRequestedSurahIfAny() }
         }
     }
 
@@ -93,6 +113,7 @@ struct HomeScreen: View {
         Group {
             if let surah = SurahCatalog.surah(number: settings.lastSurahNumber) {
                 Button {
+                    jumpAyah = settings.lastAyahNumber
                     selectedSurah = surah
                 } label: {
                     HStack(spacing: 8) {
@@ -125,6 +146,78 @@ struct HomeScreen: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 4)
+    }
+
+    /// Build 5 — "Jump to Juzz" (Table D, D9): opens the Juzz picker sheet.
+    private var juzzJumpButton: some View {
+        Button {
+            showJuzzPicker = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "list.number")
+                    .font(.body)
+                    .foregroundStyle(Color.emerald)
+                Text(jumpToJuzzLabel)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.emerald.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal)
+            .padding(.top, 4)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Build 5 — Juzz labels (Table D, D9/D10/D11). EN/HI/ES/BN are the
+    /// approved wording; KO/UR follow the app's own existing words for
+    /// juz (반 주즈 / نصف پارہ) — they were never drafted in the table.
+    private var jumpToJuzzLabel: String {
+        switch settings.language {
+        case .korean: return "주즈로 이동"
+        case .urdu: return "پارے پر جائیں"
+        case .english: return "Jump to Juzz"
+        case .hindi: return "पारे पर जाएँ"
+        case .spanish: return "Ir al Juzz"
+        case .bengali: return "জুজে যান"
+        }
+    }
+
+    private var juzzPickerTitle: String {
+        switch settings.language {
+        case .korean: return "주즈"
+        case .urdu: return "پارہ"
+        case .english: return "Juzz"
+        case .hindi: return "पारा"
+        case .spanish: return "Juzz"
+        case .bengali: return "জুজ"
+        }
+    }
+
+    private func juzzDisplayName(_ juz: Int) -> String {
+        switch settings.language {
+        case .korean: return "주즈 \(juz)"
+        case .urdu: return "پارہ \(juz)"
+        case .english: return "Juzz \(juz)"
+        case .hindi: return "पारा \(juz)"
+        case .spanish: return "Juzz \(juz)"
+        case .bengali: return "জুজ \(juz)"
+        }
+    }
+
+    /// Build 5 — Siri shortcut: the PlaySurahIntent stores the requested
+    /// surah in UserDefaults and opens the app; HomeScreen consumes it
+    /// once (key removed after use) and opens that surah.
+    private func openSiriRequestedSurahIfAny() {
+        guard let number = UserDefaults.standard.object(forKey: "siri_requested_surah") as? Int else { return }
+        UserDefaults.standard.removeObject(forKey: "siri_requested_surah")
+        guard (1...114).contains(number), let surah = SurahCatalog.surah(number: number) else { return }
+        jumpAyah = 1
+        selectedSurah = surah
     }
 }
 
@@ -179,6 +272,50 @@ struct SurahRow: View {
                 .environment(\.layoutDirection, .rightToLeft)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// Build 5 — Juzz picker sheet: Juzz 1–30, each row showing where that
+/// Juzz starts (surah title + surah:ayah). The start comes from
+/// SurahCatalog.juzStart (SurahCatalog.swift).
+struct JuzzPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var settings: AppSettings
+    let title: String
+    let name: (Int) -> String
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List(1...30, id: \.self) { juz in
+                Button {
+                    onSelect(juz)
+                } label: {
+                    HStack {
+                        Text(name(juz))
+                            .font(.headline)
+                        Spacer()
+                        if let start = SurahCatalog.juzStart(juz: juz),
+                           let surah = SurahCatalog.surah(number: start.surah) {
+                            Text("\(surah.localizedTitle(language: settings.language)) \(start.surah):\(start.ayah)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                }
+            }
+        }
     }
 }
 

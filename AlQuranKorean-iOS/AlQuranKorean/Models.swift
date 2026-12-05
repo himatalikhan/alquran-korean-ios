@@ -16,6 +16,9 @@ enum RevelationType: String, Codable, CaseIterable {
         case .korean: return koreanLabel
         case .urdu: return self == .makkah ? "مکی" : "مدنی"
         case .english: return self == .makkah ? "Makkan" : "Madinan"
+        case .hindi: return self == .makkah ? "मक्की" : "मदनी"
+        case .spanish: return self == .makkah ? "Makkan" : "Madinan"
+        case .bengali: return self == .makkah ? "মক্কী" : "মাদানী"
         }
     }
 }
@@ -24,280 +27,315 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     case korean = "ko"
     case urdu = "ur"
     case english = "en"
+    case hindi = "hi"
+    case spanish = "es"
+    case bengali = "bn"
 
     var id: String { rawValue }
     /// iOS speech voice for reading the translation aloud (on-device TTS).
     var speechCode: String {
-        switch self { case .korean: return "ko-KR"; case .urdu: return "ur-PK"; case .english: return "en-US" }
+        switch self { case .korean: return "ko-KR"; case .urdu: return "ur-PK"; case .english: return "en-US"; case .hindi: return "hi-IN"; case .spanish: return "es-ES"; case .bengali: return "bn-BD" }
     }
 
     var nativeLabel: String {
-        switch self { case .korean: return "한국어"; case .urdu: return "اردو"; case .english: return "English" }
+        switch self { case .korean: return "한국어"; case .urdu: return "اردو"; case .english: return "English"; case .hindi: return "हिन्दी"; case .spanish: return "Español"; case .bengali: return "বাংলা" }
     }
 
     // Main-screen UI labels, so the interface itself follows the chosen language.
     var continueReading: String {
-        switch self { case .korean: return "계속 읽기"; case .urdu: return "جاری رکھیں"; case .english: return "Continue reading" }
+        switch self { case .korean: return "계속 읽기"; case .urdu: return "جاری رکھیں"; case .english: return "Continue reading"; case .hindi: return "पढ़ना जारी रखें"; case .spanish: return "Seguir leyendo"; case .bengali: return "পড়া চালিয়ে যান" }
     }
     var searchPrompt: String {
-        switch self { case .korean: return "수라, 번호 또는 아랍어 이름 검색"; case .urdu: return "سورہ، نمبر یا عربی نام تلاش کریں"; case .english: return "Search surah, number, or Arabic name" }
+        switch self { case .korean: return "수라, 번호 또는 아랍어 이름 검색"; case .urdu: return "سورہ، نمبر یا عربی نام تلاش کریں"; case .english: return "Search Surah, number, or Arabic name"; case .hindi: return "सूरह, संख्या या अरबी नाम खोजें"; case .spanish: return "Buscar Surah, número o nombre árabe"; case .bengali: return "সূরা, সংখ্যা বা আরবি নাম খুঁজুন" }
     }
     var allSurahsLabel: String {
-        switch self { case .korean: return "전체 114"; case .urdu: return "تمام 114"; case .english: return "All 114" }
+        switch self { case .korean: return "전체 114"; case .urdu: return "تمام 114"; case .english: return "All 114"; case .hindi: return "सभी 114"; case .spanish: return "Las 114"; case .bengali: return "সব 114" }
     }
     var makkanLabel: String {
-        switch self { case .korean: return "메카"; case .urdu: return "مکی"; case .english: return "Makkan" }
+        switch self { case .korean: return "메카"; case .urdu: return "مکی"; case .english: return "Makkan"; case .hindi: return "मक्की"; case .spanish: return "Makkan"; case .bengali: return "মক্কী" }
     }
     var madinanLabel: String {
-        switch self { case .korean: return "메디나"; case .urdu: return "مدنی"; case .english: return "Madinan" }
+        switch self { case .korean: return "메디나"; case .urdu: return "مدنی"; case .english: return "Madinan"; case .hindi: return "मदनी"; case .spanish: return "Madinan"; case .bengali: return "মাদানী" }
     }
     var surahsTab: String {
-        switch self { case .korean: return "수라"; case .urdu: return "سورتیں"; case .english: return "Surahs" }
+        switch self { case .korean: return "수라"; case .urdu: return "سورتیں"; case .english: return "Surahs"; case .hindi: return "सूरहें"; case .spanish: return "Surahs"; case .bengali: return "সূরা" }
     }
     var bookmarksTab: String {
-        switch self { case .korean: return "책갈피"; case .urdu: return "نشانیاں"; case .english: return "Bookmarks" }
+        switch self { case .korean: return "책갈피"; case .urdu: return "نشانیاں"; case .english: return "Bookmarks"; case .hindi: return "बुकमार्क"; case .spanish: return "Favoritos"; case .bengali: return "বুকমার্ক" }
     }
     var prayerTab: String {
-        switch self { case .korean: return "기도"; case .urdu: return "نماز"; case .english: return "Prayer" }
+        switch self { case .korean: return "기도"; case .urdu: return "نماز"; case .english: return "Prayer"; case .hindi: return "नमाज़"; case .spanish: return "Oración"; case .bengali: return "নামাজ" }
     }
     var settingsTab: String {
-        switch self { case .korean: return "설정"; case .urdu: return "ترتیبات"; case .english: return "Settings" }
+        switch self { case .korean: return "설정"; case .urdu: return "ترتیبات"; case .english: return "Settings"; case .hindi: return "सेटिंग्स"; case .spanish: return "Configuración"; case .bengali: return "সেটিংস" }
     }
     var readingSection: String {
-        switch self { case .korean: return "읽기"; case .urdu: return "مطالعہ"; case .english: return "Reading" }
+        switch self { case .korean: return "읽기"; case .urdu: return "مطالعہ"; case .english: return "Reading"; case .hindi: return "पढ़ना"; case .spanish: return "Lectura"; case .bengali: return "পড়া" }
     }
     var languageSection: String {
-        switch self { case .korean: return "언어"; case .urdu: return "زبان"; case .english: return "Language" }
+        switch self { case .korean: return "언어"; case .urdu: return "زبان"; case .english: return "Language"; case .hindi: return "भाषा"; case .spanish: return "Idioma"; case .bengali: return "ভাষা" }
     }
     var appearanceSection: String {
-        switch self { case .korean: return "모양"; case .urdu: return "ظاہری شکل"; case .english: return "Appearance" }
+        switch self { case .korean: return "모양"; case .urdu: return "ظاہری شکل"; case .english: return "Appearance"; case .hindi: return "दिखावट"; case .spanish: return "Apariencia"; case .bengali: return "চেহারা" }
     }
     var recitationSection: String {
-        switch self { case .korean: return "낭송"; case .urdu: return "تلاوت"; case .english: return "Recitation" }
+        switch self { case .korean: return "낭송"; case .urdu: return "تلاوت"; case .english: return "Recitation"; case .hindi: return "तिलावत"; case .spanish: return "Recitación"; case .bengali: return "রেসিটেশন" }
     }
     var prayerSection: String {
-        switch self { case .korean: return "기도"; case .urdu: return "نماز"; case .english: return "Prayer" }
+        switch self { case .korean: return "기도"; case .urdu: return "نماز"; case .english: return "Prayer"; case .hindi: return "नमाज़"; case .spanish: return "Oración"; case .bengali: return "নামাজ" }
     }
     var creditsSection: String {
-        switch self { case .korean: return "출처"; case .urdu: return "حوالہ جات"; case .english: return "Credits & attribution" }
+        switch self { case .korean: return "출처"; case .urdu: return "حوالہ جات"; case .english: return "Credits & attribution"; case .hindi: return "श्रेय और आभार"; case .spanish: return "Créditos y atribución"; case .bengali: return "কৃতিত্ব ও স্বীকৃতি" }
     }
     var aboutSection: String {
-        switch self { case .korean: return "정보"; case .urdu: return "تعارف"; case .english: return "About" }
+        switch self { case .korean: return "정보"; case .urdu: return "تعارف"; case .english: return "About"; case .hindi: return "परिचय"; case .spanish: return "Acerca de"; case .bengali: return "সম্পর্কে" }
     }
     // Every Settings / Reader label, so the whole interface follows the
     // chosen language — not just the section titles.
     var settingsTitle: String {
-        switch self { case .korean: return "설정"; case .urdu: return "ترتیبات"; case .english: return "Settings" }
+        switch self { case .korean: return "설정"; case .urdu: return "ترتیبات"; case .english: return "Settings"; case .hindi: return "सेटिंग्स"; case .spanish: return "Configuración"; case .bengali: return "সেটিংস" }
     }
     var appLanguageLabel: String {
-        switch self { case .korean: return "앱 언어"; case .urdu: return "ایپ کی زبان"; case .english: return "App language" }
+        switch self { case .korean: return "앱 언어"; case .urdu: return "ایپ کی زبان"; case .english: return "App language"; case .hindi: return "ऐप की भाषा"; case .spanish: return "Idioma de la app"; case .bengali: return "অ্যাপের ভাষা" }
     }
     var simpleModeLabel: String {
-        switch self { case .korean: return "간단 모드"; case .urdu: return "سادہ موڈ"; case .english: return "Simple mode" }
+        switch self { case .korean: return "간단 모드"; case .urdu: return "سادہ موڈ"; case .english: return "Simple mode"; case .hindi: return "सरल मोड"; case .spanish: return "Modo simple"; case .bengali: return "সহজ মোড" }
     }
     var themeLabel: String {
-        switch self { case .korean: return "테마"; case .urdu: return "تھیم"; case .english: return "Theme" }
+        switch self { case .korean: return "테마"; case .urdu: return "تھیم"; case .english: return "Theme"; case .hindi: return "थीम"; case .spanish: return "Tema"; case .bengali: return "থিম" }
     }
     var themeSystemLabel: String {
-        switch self { case .korean: return "시스템"; case .urdu: return "سسٹم"; case .english: return "System" }
+        switch self { case .korean: return "시스템"; case .urdu: return "سسٹم"; case .english: return "System"; case .hindi: return "सिस्टम"; case .spanish: return "Sistema"; case .bengali: return "সিস্টেম" }
     }
     var themeLightLabel: String {
-        switch self { case .korean: return "양피지 밝음"; case .urdu: return "ہلکا (پارچمنٹ)"; case .english: return "Parchment Light" }
+        switch self { case .korean: return "양피지 밝음"; case .urdu: return "ہلکا (پارچمنٹ)"; case .english: return "Parchment Light"; case .hindi: return "हल्का (पार्चमेंट)"; case .spanish: return "Pergamino claro"; case .bengali: return "পার্চমেন্ট লাইট" }
     }
     var themeDarkLabel: String {
-        switch self { case .korean: return "에메랄드 어둡게"; case .urdu: return "گہرا (زمرد)"; case .english: return "Emerald Dark" }
+        switch self { case .korean: return "에메랄드 어둡게"; case .urdu: return "گہرا (زمرد)"; case .english: return "Emerald Dark"; case .hindi: return "गहरा (ज़ुमरुद)"; case .spanish: return "Esmeralda oscuro"; case .bengali: return "এমারেল্ড ডার্ক" }
     }
     var koreanEditionSection: String {
-        switch self { case .korean: return "한국어 번역판"; case .urdu: return "کورین ترجمہ ایڈیشن"; case .english: return "Korean translation edition" }
+        switch self { case .korean: return "한국어 번역판"; case .urdu: return "کورین ترجمہ ایڈیشن"; case .english: return "Korean translation edition"; case .hindi: return "कोरियाई अनुवाद संस्करण"; case .spanish: return "Edición de traducción coreana"; case .bengali: return "কোরীয় অনুবাদ সংস্করণ" }
     }
     var editionLabel: String {
-        switch self { case .korean: return "판"; case .urdu: return "ایڈیشن"; case .english: return "Edition" }
+        switch self { case .korean: return "판"; case .urdu: return "ایڈیشن"; case .english: return "Edition"; case .hindi: return "संस्करण"; case .spanish: return "Edición"; case .bengali: return "সংস্করণ" }
     }
     var arabicReciterLabel: String {
-        switch self { case .korean: return "아랍어 낭송자"; case .urdu: return "عربی قاری"; case .english: return "Arabic reciter" }
+        switch self { case .korean: return "아랍어 낭송자"; case .urdu: return "عربی قاری"; case .english: return "Arabic reciter"; case .hindi: return "अरबी क़ारी"; case .spanish: return "Recitador árabe"; case .bengali: return "আরবি আবৃত্তিকারী" }
     }
     var translationVoiceLabel: String {
-        switch self { case .korean: return "번역 음성"; case .urdu: return "ترجمے کی آواز"; case .english: return "Translation voice" }
+        switch self { case .korean: return "번역 음성"; case .urdu: return "ترجمے کی آواز"; case .english: return "Translation voice"; case .hindi: return "अनुवाद की आवाज़"; case .spanish: return "Voz de traducción"; case .bengali: return "অনুবাদের কণ্ঠ" }
     }
     var modeLabel: String {
-        switch self { case .korean: return "모드"; case .urdu: return "موڈ"; case .english: return "Mode" }
+        switch self { case .korean: return "모드"; case .urdu: return "موڈ"; case .english: return "Mode"; case .hindi: return "मोड"; case .spanish: return "Modo"; case .bengali: return "মোড" }
     }
     var playbackSpeedLabel: String {
-        switch self { case .korean: return "재생 속도"; case .urdu: return "پلے بیک رفتار"; case .english: return "Playback speed" }
+        switch self { case .korean: return "재생 속도"; case .urdu: return "پلے بیک رفتار"; case .english: return "Playback speed"; case .hindi: return "प्लेबैक गति"; case .spanish: return "Velocidad de reproducción"; case .bengali: return "প্লেব্যাক গতি" }
     }
     var tajweedLabel: String {
-        switch self { case .korean: return "타지위드 색상 (간단)"; case .urdu: return "تجوید کے رنگ (سادہ)"; case .english: return "Tajweed colours (simplified)" }
+        switch self { case .korean: return "타지위드 색상 (간단)"; case .urdu: return "تجوید کے رنگ (سادہ)"; case .english: return "Tajweed colours (simplified)"; case .hindi: return "तजवीद के रंग (सरल)"; case .spanish: return "Colores de Tajweed (simplificado)"; case .bengali: return "তাজবীদের রং (সরলীকৃত)" }
     }
     var autoScrollLabel: String {
-        switch self { case .korean: return "오디오 동기화 자동 스크롤"; case .urdu: return "آڈیو کے ساتھ خودکار اسکرول"; case .english: return "Auto-scroll on audio sync" }
+        switch self { case .korean: return "오디오 동기화 자동 스크롤"; case .urdu: return "آڈیو کے ساتھ خودکار اسکرول"; case .english: return "Auto-scroll on audio sync"; case .hindi: return "ऑडियो के साथ ऑटो-स्क्रॉल"; case .spanish: return "Desplazamiento automático"; case .bengali: return "অডিওর সাথে অটো স্ক্রল" }
     }
     var hidePlayerBarLabel: String {
-        switch self { case .korean: return "하단 플레이어 숨기기"; case .urdu: return "نیچے والا پلیئر چھپائیں"; case .english: return "Hide bottom player bar" }
+        switch self { case .korean: return "하단 플레이어 숨기기"; case .urdu: return "نیچے والا پلیئر چھپائیں"; case .english: return "Hide bottom player bar"; case .hindi: return "नीचे वाला प्लेयर छिपाएँ"; case .spanish: return "Ocultar el reproductor inferior"; case .bengali: return "নিচের প্লেয়ার বার লুকান" }
     }
     var showPlayerLabel: String {
-        switch self { case .korean: return "플레이어 표시"; case .urdu: return "پلیئر دکھائیں"; case .english: return "Show player" }
+        switch self { case .korean: return "플레이어 표시"; case .urdu: return "پلیئر دکھائیں"; case .english: return "Show player"; case .hindi: return "प्लेयर दिखाएँ"; case .spanish: return "Mostrar reproductor"; case .bengali: return "প্লেয়ার দেখান" }
     }
     var repeatLabel: String {
-        switch self { case .korean: return "반복"; case .urdu: return "دہرائی"; case .english: return "Repeat" }
+        switch self { case .korean: return "반복"; case .urdu: return "دہرائی"; case .english: return "Repeat"; case .hindi: return "दोहराएँ"; case .spanish: return "Repetir"; case .bengali: return "পুনরাবৃত্তি" }
     }
     var repeatTimesLabel: String {
-        switch self { case .korean: return "반복 횟수"; case .urdu: return "دہرانے کی تعداد"; case .english: return "Repeat count" }
+        switch self { case .korean: return "반복 횟수"; case .urdu: return "دہرانے کی تعداد"; case .english: return "Repeat count"; case .hindi: return "दोहराने की संख्या"; case .spanish: return "Número de repeticiones"; case .bengali: return "পুনরাবৃত্তির সংখ্যা" }
     }
     var sleepTimerLabel: String {
-        switch self { case .korean: return "수면 타이머"; case .urdu: return "نیند کا ٹائمر"; case .english: return "Sleep timer" }
+        switch self { case .korean: return "수면 타이머"; case .urdu: return "نیند کا ٹائمر"; case .english: return "Sleep timer"; case .hindi: return "स्लीप टाइमर"; case .spanish: return "Temporizador de sueño"; case .bengali: return "স্লিপ টাইমার" }
     }
     var offLabel: String {
-        switch self { case .korean: return "끔"; case .urdu: return "بند"; case .english: return "Off" }
+        switch self { case .korean: return "끔"; case .urdu: return "بند"; case .english: return "Off"; case .hindi: return "बंद"; case .spanish: return "Apagado"; case .bengali: return "বন্ধ" }
     }
     var minuteShortLabel: String {
-        switch self { case .korean: return "분"; case .urdu: return "منٹ"; case .english: return "min" }
+        switch self { case .korean: return "분"; case .urdu: return "منٹ"; case .english: return "min"; case .hindi: return "मिनट"; case .spanish: return "min"; case .bengali: return "মিনিট" }
     }
     var shareLabel: String {
-        switch self { case .korean: return "공유"; case .urdu: return "شیئر کریں"; case .english: return "Share" }
+        switch self { case .korean: return "공유"; case .urdu: return "شیئر کریں"; case .english: return "Share"; case .hindi: return "शेयर करें"; case .spanish: return "Compartir"; case .bengali: return "শেয়ার করুন" }
     }
     var dailyReminderSection: String {
-        switch self { case .korean: return "매일 알림"; case .urdu: return "روزانہ یاد دہانی"; case .english: return "Daily reminder" }
+        switch self { case .korean: return "매일 알림"; case .urdu: return "روزانہ یاد دہانی"; case .english: return "Daily reminder"; case .hindi: return "दैनिक याद दिलाना"; case .spanish: return "Recordatorio diario"; case .bengali: return "দৈনিক অনুস্মারক" }
     }
     var dailyReminderLabel: String {
-        switch self { case .korean: return "매일 꾸란 알림"; case .urdu: return "روزانہ قرآن یاد دہانی"; case .english: return "Daily Qur'an reminder" }
+        switch self { case .korean: return "매일 꾸란 알림"; case .urdu: return "روزانہ قرآن یاد دہانی"; case .english: return "Daily Qur'an reminder"; case .hindi: return "दैनिक क़ुरआन याद दिलाना"; case .spanish: return "Recordatorio diario del Corán"; case .bengali: return "দৈনিক কুরআন অনুস্মারক" }
     }
     var timeLabel: String {
-        switch self { case .korean: return "시간"; case .urdu: return "وقت"; case .english: return "Time" }
+        switch self { case .korean: return "시간"; case .urdu: return "وقت"; case .english: return "Time"; case .hindi: return "समय"; case .spanish: return "Hora"; case .bengali: return "সময়" }
     }
     var portionLabel: String {
-        switch self { case .korean: return "분량"; case .urdu: return "حصہ"; case .english: return "Portion" }
+        switch self { case .korean: return "분량"; case .urdu: return "حصہ"; case .english: return "Portion"; case .hindi: return "हिस्सा"; case .spanish: return "Parte"; case .bengali: return "অংশ" }
     }
     var calculationMethodLabel: String {
-        switch self { case .korean: return "계산 방법"; case .urdu: return "حساب کا طریقہ"; case .english: return "Calculation method" }
+        switch self { case .korean: return "계산 방법"; case .urdu: return "حساب کا طریقہ"; case .english: return "Calculation method"; case .hindi: return "गणना विधि"; case .spanish: return "Método de cálculo"; case .bengali: return "গণনার পদ্ধতি" }
     }
     var asrMethodLabel: String {
-        switch self { case .korean: return "아스르 판정법"; case .urdu: return "عصر کا طریقہ"; case .english: return "Asr juristic method" }
+        switch self { case .korean: return "아스르 판정법"; case .urdu: return "عصر کا طریقہ"; case .english: return "Asr juristic method"; case .hindi: return "अस्र का फ़िक़ही तरीक़ा"; case .spanish: return "Método jurídico de Asr"; case .bengali: return "আসরের ফিকহি পদ্ধতি" }
     }
     var versionLabel: String {
-        switch self { case .korean: return "버전"; case .urdu: return "ورژن"; case .english: return "Version" }
+        switch self { case .korean: return "버전"; case .urdu: return "ورژن"; case .english: return "Version"; case .hindi: return "संस्करण"; case .spanish: return "Versión"; case .bengali: return "সংস্করণ" }
     }
     var aboutText: String {
         switch self {
         case .korean: return "알-쿠란 코리안 — 아랍어 우스마니 본문과 한국어, 우르두어, 영어 번역, 동기화된 낭송. 안드로이드 앱에서 가져옴 (패키지 com.zubairahmed.quranrecitation.korea, v8.0)."
         case .urdu: return "القرآن کورین — عربی عثمانی متن، کورین، اردو اور انگریزی تراجم، اور ہم آہنگ تلاوت۔ اینڈرائیڈ ایپ سے منتقل شدہ (پیکیج com.zubairahmed.quranrecitation.korea، v8.0)۔"
-        case .english: return "Al-Quran Korean — Arabic Uthmani text with Korean, Urdu and English translations, and synced recitation. Ported from the Android app (package com.zubairahmed.quranrecitation.korea, v8.0)."
+        case .english: return "Al-Quran Korean — Arabic Uthmani text with Korean, Urdu, English, Hindi, Spanish and Bengali translations, and synced recitation. Ported from the Android app (package com.zubairahmed.quranrecitation.korea, v8.0)."
+        case .hindi: return "अल-क़ुरआन कोरियन — अरबी उस्मानी पाठ, कोरियाई, उर्दू, अंग्रेज़ी, हिंदी, स्पेनिश और बंगाली अनुवाद, और समकालिक तिलावत। एंड्रॉइड ऐप से लाया गया (पैकेज com.zubairahmed.quranrecitation.korea, v8.0)।"
+        case .spanish: return "Al-Quran Korean — texto árabe uthmani con traducciones al coreano, urdu, inglés, hindi, español y bengalí, y recitación sincronizada. Portado de la app de Android (paquete com.zubairahmed.quranrecitation.korea, v8.0)."
+        case .bengali: return "আল-কুরআন কোরিয়ান — আরবি উসমানী পাঠ, কোরীয়, উর্দু, ইংরেজি, হিন্দি, স্পেনীয় ও বাংলা অনুবাদ এবং সমন্বিত তিলাওয়াত। অ্যান্ড্রয়েড অ্যাপ থেকে আনা (প্যাকেজ com.zubairahmed.quranrecitation.korea, v8.0)।"
         }
     }
     var reminderSetPrefix: String {
-        switch self { case .korean: return "알림 설정됨"; case .urdu: return "یاد دہانی مقرر"; case .english: return "Reminder set for" }
+        switch self { case .korean: return "알림 설정됨"; case .urdu: return "یاد دہانی مقرر"; case .english: return "Reminder set for"; case .hindi: return "याद दिलाना तय किया गया"; case .spanish: return "Recordatorio fijado para"; case .bengali: return "অনুস্মারক নির্ধারণ করা হয়েছে" }
     }
     var displayModeLabel: String {
-        switch self { case .korean: return "표시 모드"; case .urdu: return "ڈسپلے موڈ"; case .english: return "Display mode" }
+        switch self { case .korean: return "표시 모드"; case .urdu: return "ڈسپلے موڈ"; case .english: return "Display mode"; case .hindi: return "प्रदर्शन मोड"; case .spanish: return "Modo de visualización"; case .bengali: return "প্রদর্শন মোড" }
     }
     var fontSizesLabel: String {
-        switch self { case .korean: return "글꼴 크기"; case .urdu: return "فونٹ سائز"; case .english: return "Font sizes" }
+        switch self { case .korean: return "글꼴 크기"; case .urdu: return "فونٹ سائز"; case .english: return "Font sizes"; case .hindi: return "फ़ॉन्ट आकार"; case .spanish: return "Tamaños de fuente"; case .bengali: return "ফন্টের আকার" }
     }
     var arabicFontLabel: String {
-        switch self { case .korean: return "아랍어"; case .urdu: return "عربی"; case .english: return "Arabic" }
+        switch self { case .korean: return "아랍어"; case .urdu: return "عربی"; case .english: return "Arabic"; case .hindi: return "अरबी"; case .spanish: return "Árabe"; case .bengali: return "আরবি" }
     }
     var koreanFontLabel: String {
-        switch self { case .korean: return "한국어"; case .urdu: return "کورین"; case .english: return "Korean" }
+        switch self { case .korean: return "한국어"; case .urdu: return "کورین"; case .english: return "Korean"; case .hindi: return "कोरियाई"; case .spanish: return "Coreano"; case .bengali: return "কোরীয়" }
     }
     var urduFontLabel: String {
-        switch self { case .korean: return "우르두어"; case .urdu: return "اردو"; case .english: return "Urdu" }
+        switch self { case .korean: return "우르두어"; case .urdu: return "اردو"; case .english: return "Urdu"; case .hindi: return "उर्दू"; case .spanish: return "Urdu"; case .bengali: return "উর্দু" }
     }
     var englishFontLabel: String {
-        switch self { case .korean: return "영어"; case .urdu: return "انگریزی"; case .english: return "English" }
+        switch self { case .korean: return "영어"; case .urdu: return "انگریزی"; case .english: return "English"; case .hindi: return "अंग्रेज़ी"; case .spanish: return "Inglés"; case .bengali: return "ইংরেজি" }
     }
     var translationsLabel: String {
-        switch self { case .korean: return "번역"; case .urdu: return "تراجم"; case .english: return "Translations" }
+        switch self { case .korean: return "번역"; case .urdu: return "تراجم"; case .english: return "Translations"; case .hindi: return "अनुवाद"; case .spanish: return "Traducciones"; case .bengali: return "অনুবাদ" }
     }
     var showUrduLabel: String {
-        switch self { case .korean: return "우르두어 표시 (잘란드하리)"; case .urdu: return "اردو دکھائیں (جالندھری)"; case .english: return "Show Urdu (Jalandhry)" }
+        switch self { case .korean: return "우르두어 표시 (잘란드하리)"; case .urdu: return "اردو دکھائیں (جالندھری)"; case .english: return "Show Urdu (Jalandhry)"; case .hindi: return "उर्दू दिखाएँ (जालंधरी)"; case .spanish: return "Mostrar urdu (Jalandhry)"; case .bengali: return "উর্দু দেখান (জালন্ধরী)" }
     }
     var showEnglishLabel: String {
-        switch self { case .korean: return "영어 표시 (무프티 타키 우스마니)"; case .urdu: return "انگریزی دکھائیں (مفتی تقی عثمانی)"; case .english: return "Show English (Mufti Taqi Usmani)" }
+        switch self { case .korean: return "영어 표시 (무프티 타키 우스마니)"; case .urdu: return "انگریزی دکھائیں (مفتی تقی عثمانی)"; case .english: return "Show English (Mufti Taqi Usmani)"; case .hindi: return "अंग्रेज़ी दिखाएँ (मुफ़्ती तकी उस्मानी)"; case .spanish: return "Mostrar inglés (Mufti Taqi Usmani)"; case .bengali: return "ইংরেজি দেখান (মুফতি তাকি উসমানি)" }
     }
     var showFootnotesLabel: String {
-        switch self { case .korean: return "각주 표시"; case .urdu: return "حواشی دکھائیں"; case .english: return "Show footnotes" }
+        switch self { case .korean: return "각주 표시"; case .urdu: return "حواشی دکھائیں"; case .english: return "Show footnotes"; case .hindi: return "फ़ुटनोट दिखाएँ"; case .spanish: return "Mostrar notas al pie"; case .bengali: return "পাদটীকা দেখান" }
     }
     var readerSettingsTitle: String {
-        switch self { case .korean: return "읽기 설정"; case .urdu: return "مطالعہ کی ترتیبات"; case .english: return "Reader settings" }
+        switch self { case .korean: return "읽기 설정"; case .urdu: return "مطالعہ کی ترتیبات"; case .english: return "Reader settings"; case .hindi: return "पढ़ने की सेटिंग्स"; case .spanish: return "Ajustes de lectura"; case .bengali: return "পাঠকের সেটিংস" }
     }
     var doneLabel: String {
-        switch self { case .korean: return "완료"; case .urdu: return "مکمل"; case .english: return "Done" }
+        switch self { case .korean: return "완료"; case .urdu: return "مکمل"; case .english: return "Done"; case .hindi: return "हो गया"; case .spanish: return "Listo"; case .bengali: return "সম্পন্ন" }
     }
     var retryLabel: String {
-        switch self { case .korean: return "다시 시도"; case .urdu: return "دوبارہ کوشش کریں"; case .english: return "Retry" }
+        switch self { case .korean: return "다시 시도"; case .urdu: return "دوبارہ کوشش کریں"; case .english: return "Retry"; case .hindi: return "फिर से कोशिश करें"; case .spanish: return "Reintentar"; case .bengali: return "আবার চেষ্টা করুন" }
     }
     var loadingPrefix: String {
-        switch self { case .korean: return "불러오는 중"; case .urdu: return "لوڈ ہو رہا ہے"; case .english: return "Loading" }
+        switch self { case .korean: return "불러오는 중"; case .urdu: return "لوڈ ہو رہا ہے"; case .english: return "Loading"; case .hindi: return "लोड हो रहा है"; case .spanish: return "Cargando"; case .bengali: return "লোড হচ্ছে" }
     }
     var speedLabel: String {
-        switch self { case .korean: return "속도"; case .urdu: return "رفتار"; case .english: return "Speed" }
+        switch self { case .korean: return "속도"; case .urdu: return "رفتار"; case .english: return "Speed"; case .hindi: return "गति"; case .spanish: return "Velocidad"; case .bengali: return "গতি" }
     }
     var stopLabel: String {
-        switch self { case .korean: return "정지"; case .urdu: return "روکیں"; case .english: return "Stop" }
+        switch self { case .korean: return "정지"; case .urdu: return "روکیں"; case .english: return "Stop"; case .hindi: return "रोकें"; case .spanish: return "Detener"; case .bengali: return "থামান" }
     }
     var translationAudioLabel: String {
-        switch self { case .korean: return "번역 오디오"; case .urdu: return "ترجمے کی آڈیو"; case .english: return "translation audio" }
+        switch self { case .korean: return "번역 오디오"; case .urdu: return "ترجمے کی آڈیو"; case .english: return "translation audio"; case .hindi: return "अनुवाद ऑडियो"; case .spanish: return "audio de traducción"; case .bengali: return "অনুবাদের অডিও" }
     }
     // Mushaf view footer labels (build 3): these were hardcoded English —
     // the header language switch must change them too, like everything else.
     var playThisPageLabel: String {
-        switch self { case .korean: return "이 페이지 재생"; case .urdu: return "یہ صفحہ چلائیں"; case .english: return "Play this page" }
+        switch self { case .korean: return "이 페이지 재생"; case .urdu: return "یہ صفحہ چلائیں"; case .english: return "Play this page"; case .hindi: return "यह पृष्ठ चलाएँ"; case .spanish: return "Reproducir esta página"; case .bengali: return "এই পৃষ্ঠা চালান" }
     }
     func playingAyahLabel(_ ayah: Int) -> String {
-        switch self { case .korean: return "재생 중인 아야 \(ayah)"; case .urdu: return "آیت \(ayah) چل رہی ہے"; case .english: return "Playing ayah \(ayah)" }
+        switch self { case .korean: return "재생 중인 아야 \(ayah)"; case .urdu: return "آیت \(ayah) چل رہی ہے"; case .english: return "Playing Ayah \\(ayah)"; case .hindi: return "आयत \\(ayah) चल रही है"; case .spanish: return "Reproduciendo la Ayah \\(ayah)"; case .bengali: return "আয়াহ \\(ayah) চলছে" }
     }
     func pageOfLabel(_ page: Int, total: Int) -> String {
-        switch self { case .korean: return "\(page)/\(total) 페이지"; case .urdu: return "صفحہ \(page) از \(total)"; case .english: return "Page \(page) of \(total)" }
+        switch self { case .korean: return "\(page)/\(total) 페이지"; case .urdu: return "صفحہ \(page) از \(total)"; case .english: return "Page \\(page) of \\(total)"; case .hindi: return "पृष्ठ \\(page) / \\(total)"; case .spanish: return "Página \\(page) de \\(total)"; case .bengali: return "পৃষ্ঠা \\(page)/\\(total)" }
     }
     var bookmarksTitle: String {
-        switch self { case .korean: return "책갈피"; case .urdu: return "نشانیاں"; case .english: return "Bookmarks" }
+        switch self { case .korean: return "책갈피"; case .urdu: return "نشانیاں"; case .english: return "Bookmarks"; case .hindi: return "बुकमार्क"; case .spanish: return "Favoritos"; case .bengali: return "বুকমার্ক" }
     }
     var noBookmarksLabel: String {
-        switch self { case .korean: return "아직 책갈피가 없습니다"; case .urdu: return "ابھی کوئی نشانی نہیں ہے"; case .english: return "No bookmarks yet" }
+        switch self { case .korean: return "아직 책갈피가 없습니다"; case .urdu: return "ابھی کوئی نشانی نہیں ہے"; case .english: return "No bookmarks yet"; case .hindi: return "अभी कोई बुकमार्क नहीं है"; case .spanish: return "No tienes favoritos aún"; case .bengali: return "এখনও কোনো বুকমার্ক নেই" }
     }
     var bookmarksHint: String {
-        switch self { case .korean: return "절 옆의 책갈피 아이콘을 눌러 여기에 저장하세요."; case .urdu: return "کسی آیت کے پاس نشانی کے نشان کو دبائیں تاکہ یہ یہاں محفوظ ہو۔"; case .english: return "Tap the bookmark icon beside a verse to save it here." }
+        switch self { case .korean: return "절 옆의 책갈피 아이콘을 눌러 여기에 저장하세요."; case .urdu: return "کسی آیت کے پاس نشانی کے نشان کو دبائیں تاکہ یہ یہاں محفوظ ہو۔"; case .english: return "Tap the bookmark icon beside a Verse to save it here."; case .hindi: return "किसी आयत के पास बुकमार्क आइकन दबाएँ ताकि वह यहाँ सहेजा जाए।"; case .spanish: return "Toca el icono de marcador junto a un Verse para guardarlo aquí."; case .bengali: return "কোনো আয়াতের পাশে বুকমার্ক আইকনে ট্যাপ করুন, এটি এখানে সংরক্ষিত হবে।" }
     }
     var prayerQiblaTitle: String {
-        switch self { case .korean: return "기도 및 키블라"; case .urdu: return "نماز اور قبلہ"; case .english: return "Prayer & Qibla" }
+        switch self { case .korean: return "기도 및 키블라"; case .urdu: return "نماز اور قبلہ"; case .english: return "Prayer & Qibla"; case .hindi: return "नमाज़ और क़िबला"; case .spanish: return "Oración y Qibla"; case .bengali: return "নামাজ ও কিবলা" }
     }
     var cityLabel: String {
-        switch self { case .korean: return "도시"; case .urdu: return "شہر"; case .english: return "City" }
+        switch self { case .korean: return "도시"; case .urdu: return "شہر"; case .english: return "City"; case .hindi: return "शहर"; case .spanish: return "Ciudad"; case .bengali: return "শহর" }
     }
     var qiblaDirectionLabel: String {
-        switch self { case .korean: return "키블라 방향"; case .urdu: return "قبلے کی سمت"; case .english: return "Qibla direction" }
+        switch self { case .korean: return "키블라 방향"; case .urdu: return "قبلے کی سمت"; case .english: return "Qibla direction"; case .hindi: return "क़िबले की दिशा"; case .spanish: return "Dirección de la Qibla"; case .bengali: return "কিবলার দিক" }
     }
     var fromTrueNorth: String {
-        switch self { case .korean: return "북쪽 기준"; case .urdu: return "شمال سے"; case .english: return "from True North" }
+        switch self { case .korean: return "북쪽 기준"; case .urdu: return "شمال سے"; case .english: return "from True North"; case .hindi: return "सच्चे उत्तर से"; case .spanish: return "desde el norte verdadero"; case .bengali: return "সত্যিকারের উত্তর থেকে" }
     }
     var nextPrayerPrefix: String {
-        switch self { case .korean: return "다음 기도"; case .urdu: return "اگلی نماز"; case .english: return "Next prayer" }
+        switch self { case .korean: return "다음 기도"; case .urdu: return "اگلی نماز"; case .english: return "Next prayer"; case .hindi: return "अगली नमाज़"; case .spanish: return "Próxima oración"; case .bengali: return "পরবর্তী নামাজ" }
     }
     var nextLabel: String {
-        switch self { case .korean: return "다음"; case .urdu: return "اگلی"; case .english: return "NEXT" }
+        switch self { case .korean: return "다음"; case .urdu: return "اگلی"; case .english: return "NEXT"; case .hindi: return "अगली"; case .spanish: return "Siguiente"; case .bengali: return "পরবর্তী" }
     }
     var creditArabicText: String {
-        switch self { case .korean: return "아랍어 우스마니 본문"; case .urdu: return "عربی عثمانی متن"; case .english: return "Arabic Uthmani text" }
+        switch self { case .korean: return "아랍어 우스마니 본문"; case .urdu: return "عربی عثمانی متن"; case .english: return "Arabic Uthmani text"; case .hindi: return "अरबी उस्मानी पाठ"; case .spanish: return "Texto árabe uthmani"; case .bengali: return "আরবি উসমানী পাঠ" }
     }
     var creditKoreanTranslation: String {
-        switch self { case .korean: return "한국어 번역"; case .urdu: return "کورین ترجمہ"; case .english: return "Korean translation" }
+        switch self { case .korean: return "한국어 번역"; case .urdu: return "کورین ترجمہ"; case .english: return "Korean translation"; case .hindi: return "कोरियाई अनुवाद"; case .spanish: return "Traducción coreana"; case .bengali: return "কোরীয় অনুবাদ" }
     }
     var creditUrduTranslation: String {
-        switch self { case .korean: return "우르두어 번역"; case .urdu: return "اردو ترجمہ"; case .english: return "Urdu translation" }
+        switch self { case .korean: return "우르두어 번역"; case .urdu: return "اردو ترجمہ"; case .english: return "Urdu translation"; case .hindi: return "उर्दू अनुवाद"; case .spanish: return "Traducción urdu"; case .bengali: return "উর্দু অনুবাদ" }
     }
     var creditEnglishTranslation: String {
-        switch self { case .korean: return "영어 번역"; case .urdu: return "انگریزی ترجمہ"; case .english: return "English translation" }
+        switch self { case .korean: return "영어 번역"; case .urdu: return "انگریزی ترجمہ"; case .english: return "English translation"; case .hindi: return "अंग्रेज़ी अनुवाद"; case .spanish: return "Traducción inglesa"; case .bengali: return "ইংরেজি অনুবাদ" }
     }
     var creditArabicRecitation: String {
-        switch self { case .korean: return "아랍어 낭송"; case .urdu: return "عربی تلاوت"; case .english: return "Arabic recitation" }
+        switch self { case .korean: return "아랍어 낭송"; case .urdu: return "عربی تلاوت"; case .english: return "Arabic recitation"; case .hindi: return "अरबी तिलावत"; case .spanish: return "Recitación árabe"; case .bengali: return "আরবি রেসিটেশন" }
     }
     var creditKoreanRecitation: String {
-        switch self { case .korean: return "한국어 낭송"; case .urdu: return "کورین تلاوت"; case .english: return "Korean recitation" }
+        switch self { case .korean: return "한국어 낭송"; case .urdu: return "کورین تلاوت"; case .english: return "Korean recitation"; case .hindi: return "कोरियाई तिलावत"; case .spanish: return "Recitación coreana"; case .bengali: return "কোরীয় রেসিটেশন" }
     }
     var creditFullSurah: String {
-        switch self { case .korean: return "전체 수라 낭송"; case .urdu: return "مکمل سورہ تلاوت"; case .english: return "Full-surah recitation" }
+        switch self { case .korean: return "전체 수라 낭송"; case .urdu: return "مکمل سورہ تلاوت"; case .english: return "Full-Surah recitation"; case .hindi: return "पूरी सूरह की तिलावत"; case .spanish: return "Recitación de Surah completa"; case .bengali: return "সম্পূর্ণ সূরার রেসিটেশন" }
     }
     var creditKoreanStream: String {
-        switch self { case .korean: return "한국어 오디오 스트림"; case .urdu: return "کورین آڈیو اسٹریم"; case .english: return "Korean audio stream" }
+        switch self { case .korean: return "한국어 오디오 스트림"; case .urdu: return "کورین آڈیو اسٹریم"; case .english: return "Korean audio stream"; case .hindi: return "कोरियाई ऑडियो स्ट्रीम"; case .spanish: return "Transmisión de audio coreano"; case .bengali: return "কোরীয় অডিও স্ট্রিম" }
+    }
+    // Build 5 acknowledgement rows (Table E, added 2026-12-05): every
+    // open-source resource the app uses gets a credit line in Settings.
+    var creditHindiTranslation: String {
+        switch self { case .korean: return "힌디어 번역"; case .urdu: return "ہندی ترجمہ"; case .english: return "Hindi translation"; case .hindi: return "हिन्दी अनुवाद"; case .spanish: return "Traducción hindi"; case .bengali: return "হিন্দি অনুবাদ" }
+    }
+    var creditSpanishTranslation: String {
+        switch self { case .korean: return "스페인어 번역"; case .urdu: return "ہسپانوی ترجمہ"; case .english: return "Spanish translation"; case .hindi: return "स्पेनिश अनुवाद"; case .spanish: return "Traducción española"; case .bengali: return "স্পেনীয় অনুবাদ" }
+    }
+    var creditBengaliTranslation: String {
+        switch self { case .korean: return "벵골어 번역"; case .urdu: return "بنگالی ترجمہ"; case .english: return "Bengali translation"; case .hindi: return "बंगाली अनुवाद"; case .spanish: return "Traducción bengalí"; case .bengali: return "বাংলা অনুবাদ" }
+    }
+    var creditTransliteration: String {
+        switch self { case .korean: return "로마자 표기"; case .urdu: return "رومن نقل حرفی"; case .english: return "Transliteration"; case .hindi: return "लिप्यंतरण"; case .spanish: return "Transliteración"; case .bengali: return "প্রতিবর্ণীকরণ" }
+    }
+    var creditTafsir: String {
+        switch self { case .korean: return "타프시르"; case .urdu: return "تفسیر"; case .english: return "Tafsir"; case .hindi: return "तफ़सीर"; case .spanish: return "Tafsir"; case .bengali: return "তাফসির" }
+    }
+    var creditWordByWord: String {
+        switch self { case .korean: return "단어별 번역"; case .urdu: return "لفظ بہ لفظ ترجمہ"; case .english: return "Word-by-word translation"; case .hindi: return "शब्द-दर-शब्द अर्थ"; case .spanish: return "Traducción palabra por palabra"; case .bengali: return "শব্দ দ্বারা শব্দ অনুবাদ" }
+    }
+    var creditTajweedGuide: String {
+        switch self { case .korean: return "타지위드 규칙"; case .urdu: return "تجوید کے قواعد"; case .english: return "Tajweed guide"; case .hindi: return "तजवीद के नियम"; case .spanish: return "Reglas de Tajweed"; case .bengali: return "তাজবীদের নিয়ম" }
+    }
+    var creditTranslationAudio: String {
+        switch self { case .korean: return "번역 오디오"; case .urdu: return "ترجمے کی آڈیو"; case .english: return "Translation audio"; case .hindi: return "अनुवाद ऑडियो"; case .spanish: return "Audio de traducción"; case .bengali: return "অনুবাদের অডিও" }
+    }
+    var creditPrayerTimes: String {
+        switch self { case .korean: return "기도 시간"; case .urdu: return "نماز کے اوقات"; case .english: return "Prayer times"; case .hindi: return "नमाज़ के समय"; case .spanish: return "Horarios de oración"; case .bengali: return "নামাজের সময়" }
     }
 
     /// Translation voices offered for this interface language. Korean-only
@@ -306,8 +344,11 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     var availableTranslationVoices: [TranslationVoice] {
         switch self {
         case .korean: return [.device, .koreanQuranEnc]
-        case .urdu: return [.device, .urduShamshad, .urduFarhat]
+        case .urdu: return [.device, .urduShamshad]
         case .english: return [.device, .englishIbrahimWalk]
+        case .hindi: return [.device, .urduShamshad]
+        case .spanish: return [.device]
+        case .bengali: return [.device]
         }
     }
 
@@ -334,18 +375,33 @@ enum DisplayMode: String, Codable, CaseIterable {
         case (.sideBySide, .korean): return "나란히"
         case (.sideBySide, .urdu): return "ساتھ ساتھ"
         case (.sideBySide, .english): return "Side by side"
+        case (.sideBySide, .hindi): return "साथ-साथ"
+        case (.sideBySide, .spanish): return "Lado a lado"
+        case (.sideBySide, .bengali): return "পাশাপাশি"
         case (.stacked, .korean): return "쌓기"
         case (.stacked, .urdu): return "اوپر نیچے"
         case (.stacked, .english): return "Stacked"
+        case (.stacked, .hindi): return "ऊपर-नीचे"
+        case (.stacked, .spanish): return "Apilado"
+        case (.stacked, .bengali): return "উপরে-নিচে"
         case (.arabicOnly, .korean): return "아랍어만"
         case (.arabicOnly, .urdu): return "صرف عربی"
         case (.arabicOnly, .english): return "Arabic only"
+        case (.arabicOnly, .hindi): return "केवल अरबी"
+        case (.arabicOnly, .spanish): return "Solo árabe"
+        case (.arabicOnly, .bengali): return "শুধু আরবি"
         case (.translationOnly, .korean): return "번역만"
         case (.translationOnly, .urdu): return "صرف ترجمہ"
         case (.translationOnly, .english): return "Translation only"
+        case (.translationOnly, .hindi): return "केवल अनुवाद"
+        case (.translationOnly, .spanish): return "Solo traducción"
+        case (.translationOnly, .bengali): return "শুধু অনুবাদ"
         case (.mushaf, .korean): return "무스하프 (15행)"
         case (.mushaf, .urdu): return "مصحف (15 سطریں)"
         case (.mushaf, .english): return "Mushaf (15 lines)"
+        case (.mushaf, .hindi): return "मुसहफ़ (15 पंक्तियाँ)"
+        case (.mushaf, .spanish): return "Mushaf (15 líneas)"
+        case (.mushaf, .bengali): return "মুসহাফ (15 লাইন)"
         }
     }
 }
@@ -370,6 +426,7 @@ struct SurahInfo: Identifiable, Codable, Hashable {
         case .korean: return koreanName
         case .urdu: return "سورة \(arabicName)"
         case .english: return transliteratedName
+        case .hindi, .spanish, .bengali: return transliteratedName
         }
     }
 
@@ -377,7 +434,10 @@ struct SurahInfo: Identifiable, Codable, Hashable {
         switch language {
         case .korean: return "\(koreanMeaning) · \(revelationType.localizedLabel(language: language)) · \(ayahCount)절"
         case .urdu: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) آیات"
-        case .english: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) verses"
+        case .english: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) Verses"
+        case .hindi: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) आयतें"
+        case .spanish: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) Verses"
+        case .bengali: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) আয়াত"
         }
     }
 }
@@ -390,6 +450,9 @@ struct AyahItem: Identifiable, Codable, Hashable {
     var koreanTranslation: String
     var urduTranslation: String = ""
     var englishTranslation: String = ""
+    var hindiTranslation: String = ""
+    var spanishTranslation: String = ""
+    var bengaliTranslation: String = ""
     var footnotes: String = ""
     var translationEdition: String
 
@@ -400,6 +463,9 @@ struct AyahItem: Identifiable, Codable, Hashable {
         case .korean: return koreanTranslation
         case .urdu: return urduTranslation
         case .english: return englishTranslation
+        case .hindi: return hindiTranslation
+        case .spanish: return spanishTranslation
+        case .bengali: return bengaliTranslation
         }
     }
 }
@@ -454,7 +520,6 @@ enum QuranReciter: String, Codable, CaseIterable, Identifiable {
 enum TranslationVoice: String, CaseIterable, Identifiable {
     case device = "device"               // device TTS, in the interface language
     case urduShamshad = "urdu_shamshad" // EveryAyah: Shamshad Ali Khan, 46kbps
-    case urduFarhat = "urdu_farhat"     // EveryAyah: Farhat Hashmi
     case englishIbrahimWalk = "english_ibrahim_walk" // EveryAyah: Ibrahim Walk, Saheeh Intl.
     case koreanQuranEnc = "korean_quranenc"          // QuranEnc (unavailable — falls back to device voice)
 
@@ -467,18 +532,27 @@ enum TranslationVoice: String, CaseIterable, Identifiable {
         case (.device, .korean): return "기기 음성 (번역 읽기)"
         case (.device, .urdu): return "ڈیوائس کی آواز (ترجمہ پڑھیں)"
         case (.device, .english): return "Device voice (reads translation)"
+        case (.device, .hindi): return "डिवाइस की आवाज़ (अनुवाद पढ़ती है)"
+        case (.device, .spanish): return "Voz del dispositivo (lee la traducción)"
+        case (.device, .bengali): return "ডিভাইসের কণ্ঠ (অনুবাদ পড়ে)"
         case (.urduShamshad, .korean): return "우르두어 — 샴샤드 알리 칸"
         case (.urduShamshad, .urdu): return "اردو — شمشاد علی خان"
         case (.urduShamshad, .english): return "Urdu — Shamshad Ali Khan"
-        case (.urduFarhat, .korean): return "우르두어 — 파르하트 하시미"
-        case (.urduFarhat, .urdu): return "اردو — فرحت ہاشمی"
-        case (.urduFarhat, .english): return "Urdu — Farhat Hashmi"
+        case (.urduShamshad, .hindi): return "उर्दू — शमशाद अली खान"
+        case (.urduShamshad, .spanish): return "Urdu — Shamshad Ali Khan"
+        case (.urduShamshad, .bengali): return "উর্দু — শামশাদ আলি খান"
         case (.englishIbrahimWalk, .korean): return "영어 — 이브라힘 워크 (사히흐 인터내셔널)"
         case (.englishIbrahimWalk, .urdu): return "انگریزی — ابراہیم واک (صحیح انٹرنیشنل)"
         case (.englishIbrahimWalk, .english): return "English — Ibrahim Walk (Saheeh Intl.)"
+        case (.englishIbrahimWalk, .hindi): return "अंग्रेज़ी — इब्राहिम वॉक (सहीह इंटरनेशनल)"
+        case (.englishIbrahimWalk, .spanish): return "Inglés — Ibrahim Walk (Saheeh Intl.)"
+        case (.englishIbrahimWalk, .bengali): return "ইংরেজি — ইব্রাহিম ওয়াক (সহীহ ইন্টা.)"
         case (.koreanQuranEnc, .korean): return "한국어 — QuranEnc"
         case (.koreanQuranEnc, .urdu): return "کورین — QuranEnc"
         case (.koreanQuranEnc, .english): return "Korean — QuranEnc"
+        case (.koreanQuranEnc, .hindi): return "कोरियाई — QuranEnc"
+        case (.koreanQuranEnc, .spanish): return "Coreano — QuranEnc"
+        case (.koreanQuranEnc, .bengali): return "কোরীয় — QuranEnc"
         }
     }
 
@@ -486,7 +560,6 @@ enum TranslationVoice: String, CaseIterable, Identifiable {
     var everyAyahFolder: String? {
         switch self {
         case .urduShamshad: return "translations/urdu_shamshad_ali_khan_46kbps"
-        case .urduFarhat: return "translations/urdu_farhat_hashmi"
         case .englishIbrahimWalk: return "English/Sahih_Intnl_Ibrahim_Walk_192kbps"
         default: return nil
         }
@@ -495,7 +568,7 @@ enum TranslationVoice: String, CaseIterable, Identifiable {
     /// Language of the translation this voice reads — for the TTS fallback.
     var language: AppLanguage {
         switch self {
-        case .urduShamshad, .urduFarhat: return .urdu
+        case .urduShamshad: return .urdu
         case .englishIbrahimWalk: return .english
         case .koreanQuranEnc: return .korean
         case .device: return .korean // unused; device voice uses the interface language
@@ -520,15 +593,27 @@ enum RepeatScope: String, Codable, CaseIterable, Identifiable {
         case (.off, .korean): return "반복 안 함"
         case (.off, .urdu): return "دہرائی بند"
         case (.off, .english): return "Off"
+        case (.off, .hindi): return "बंद"
+        case (.off, .spanish): return "Apagado"
+        case (.off, .bengali): return "বন্ধ"
         case (.oneAyah, .korean): return "이 구절 반복"
         case (.oneAyah, .urdu): return "یہی آیت دہرائیں"
-        case (.oneAyah, .english): return "Repeat this ayah"
+        case (.oneAyah, .english): return "Repeat this Ayah"
+        case (.oneAyah, .hindi): return "यह आयत दोहराएँ"
+        case (.oneAyah, .spanish): return "Repetir esta Ayah"
+        case (.oneAyah, .bengali): return "এই আয়াতটি পুনরাবৃত্তি করুন"
         case (.fromHere, .korean): return "여기부터 끝까지 반복"
         case (.fromHere, .urdu): return "یہاں سے آخر تک دہرائیں"
         case (.fromHere, .english): return "Repeat from here to end"
+        case (.fromHere, .hindi): return "यहाँ से अंत तक दोहराएँ"
+        case (.fromHere, .spanish): return "Repetir desde aquí hasta el final"
+        case (.fromHere, .bengali): return "এখান থেকে শেষ পর্যন্ত পুনরাবৃত্তি করুন"
         case (.wholeSurah, .korean): return "수라 전체 반복"
         case (.wholeSurah, .urdu): return "پوری سورہ دہرائیں"
-        case (.wholeSurah, .english): return "Repeat whole surah"
+        case (.wholeSurah, .english): return "Repeat whole Surah"
+        case (.wholeSurah, .hindi): return "पूरी सूरह दोहराएँ"
+        case (.wholeSurah, .spanish): return "Repetir toda la Surah"
+        case (.wholeSurah, .bengali): return "পুরো সূরা পুনরাবৃত্তি করুন"
         }
     }
 }
@@ -563,18 +648,33 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
         case (.bilingualVerseSync, .korean): return "아랍어+번역"
         case (.bilingualVerseSync, .urdu): return "عربی + ترجمہ"
         case (.bilingualVerseSync, .english): return "Arabic + Translation"
+        case (.bilingualVerseSync, .hindi): return "अरबी + अनुवाद"
+        case (.bilingualVerseSync, .spanish): return "Árabe + traducción"
+        case (.bilingualVerseSync, .bengali): return "আরবি + অনুবাদ"
         case (.arabicVerseSync, .korean): return "아랍어 · 알 샤트리"
         case (.arabicVerseSync, .urdu): return "عربی · الشاطری"
         case (.arabicVerseSync, .english): return "Arabic · Al-Shatri"
+        case (.arabicVerseSync, .hindi): return "अरबी · अल-शातरी"
+        case (.arabicVerseSync, .spanish): return "Árabe · Al-Shatri"
+        case (.arabicVerseSync, .bengali): return "আরবি · আল-শাত্রী"
         case (.koreanVerseSync, .korean): return "번역 낭송"
         case (.koreanVerseSync, .urdu): return "ترجمہ کی تلاوت"
-        case (.koreanVerseSync, .english): return "Translation Verse Sync"
+        case (.koreanVerseSync, .english): return "Translation · Verse Sync"
+        case (.koreanVerseSync, .hindi): return "अनुवाद · वर्स सिंक"
+        case (.koreanVerseSync, .spanish): return "Traducción · Sincronización de Verses"
+        case (.koreanVerseSync, .bengali): return "অনুবাদ · ভার্স সিঙ্ক"
         case (.aswatFullSurah, .korean): return "와히드 + 한국어"
         case (.aswatFullSurah, .urdu): return "وحید + کورین"
         case (.aswatFullSurah, .english): return "Waheed + Korean"
+        case (.aswatFullSurah, .hindi): return "वहीद + कोरियाई"
+        case (.aswatFullSurah, .spanish): return "Waheed + coreano"
+        case (.aswatFullSurah, .bengali): return "ওয়াহিদ + কোরীয়"
         case (.saudAlShuraimFullSurah, .korean): return "사우드 + 한국어"
         case (.saudAlShuraimFullSurah, .urdu): return "سعود + کورین"
         case (.saudAlShuraimFullSurah, .english): return "Saud + Korean"
+        case (.saudAlShuraimFullSurah, .hindi): return "सऊद + कोरियाई"
+        case (.saudAlShuraimFullSurah, .spanish): return "Saud + coreano"
+        case (.saudAlShuraimFullSurah, .bengali): return "সাউদ + কোরীয়"
         }
     }
     var reciterLabel: String {
@@ -624,16 +724,28 @@ enum ReminderPortion: String, Codable, CaseIterable, Identifiable {
         switch (self, language) {
         case (.tenVerses, .korean): return "10절"
         case (.tenVerses, .urdu): return "10 آیات"
-        case (.tenVerses, .english): return "10 verses"
+        case (.tenVerses, .english): return "10 Verses"
+        case (.tenVerses, .hindi): return "10 आयतें"
+        case (.tenVerses, .spanish): return "10 Verses"
+        case (.tenVerses, .bengali): return "10 আয়াত"
         case (.oneRuku, .korean): return "1루쿠"
         case (.oneRuku, .urdu): return "1 رکوع"
-        case (.oneRuku, .english): return "1 ruku"
+        case (.oneRuku, .english): return "1 Ruku"
+        case (.oneRuku, .hindi): return "1 रुकू"
+        case (.oneRuku, .spanish): return "1 Ruku"
+        case (.oneRuku, .bengali): return "1 রুকু"
         case (.halfJuz, .korean): return "반 주즈"
         case (.halfJuz, .urdu): return "نصف پارہ"
-        case (.halfJuz, .english): return "Half juz"
+        case (.halfJuz, .english): return "Half Juzz"
+        case (.halfJuz, .hindi): return "आधा पारा"
+        case (.halfJuz, .spanish): return "Medio Juzz"
+        case (.halfJuz, .bengali): return "অর্ধেক জুজ"
         case (.oneSurah, .korean): return "1수라"
         case (.oneSurah, .urdu): return "1 سورہ"
-        case (.oneSurah, .english): return "1 surah"
+        case (.oneSurah, .english): return "1 Surah"
+        case (.oneSurah, .hindi): return "1 सूरह"
+        case (.oneSurah, .spanish): return "1 Surah"
+        case (.oneSurah, .bengali): return "1 সূরা"
         }
     }
 }
@@ -691,25 +803,28 @@ struct PrayerCityPreset: Identifiable, Codable, Hashable {
     let englishName: String
     let koreanName: String
     let urduName: String
+    let hindiName: String
+    let spanishName: String
+    let bengaliName: String
     let latitude: Double
     let longitude: Double
 
     func localizedName(language: AppLanguage) -> String {
-        switch language { case .korean: return koreanName; case .urdu: return urduName; case .english: return englishName }
+        switch language { case .korean: return koreanName; case .urdu: return urduName; case .english: return englishName; case .hindi: return hindiName; case .spanish: return spanishName; case .bengali: return bengaliName }
     }
 }
 
 enum PrayerCityPresets {
     // Lat/lon copied exactly from Android PrayerModels.kt.
     static let defaultCities: [PrayerCityPreset] = [
-        PrayerCityPreset(id: "seoul", englishName: "Seoul", koreanName: "서울", urduName: "سیئول", latitude: 37.5665, longitude: 126.9780),
-        PrayerCityPreset(id: "busan", englishName: "Busan", koreanName: "부산", urduName: "بوسان", latitude: 35.1796, longitude: 129.0756),
-        PrayerCityPreset(id: "ansan", englishName: "Ansan", koreanName: "안산", urduName: "انسان", latitude: 37.3219, longitude: 126.8309),
-        PrayerCityPreset(id: "incheon", englishName: "Incheon", koreanName: "인천", urduName: "انچون", latitude: 37.4563, longitude: 126.7052),
-        PrayerCityPreset(id: "fort_mcmurray", englishName: "Fort McMurray", koreanName: "포트맥머리", urduName: "فورٹ مکمرے", latitude: 56.7267, longitude: -111.3790),
-        PrayerCityPreset(id: "toronto", englishName: "Toronto", koreanName: "토론토", urduName: "ٹورنٹو", latitude: 43.6532, longitude: -79.3832),
-        PrayerCityPreset(id: "karachi", englishName: "Karachi", koreanName: "카라치", urduName: "کراچی", latitude: 24.8607, longitude: 67.0011),
-        PrayerCityPreset(id: "makkah", englishName: "Makkah", koreanName: "메카", urduName: "مکہ مکرمہ", latitude: 21.4225, longitude: 39.8262)
+        PrayerCityPreset(id: "seoul", englishName: "Seoul", koreanName: "서울", urduName: "سیئول", hindiName: "सियोल", spanishName: "Seúl", bengaliName: "সিউল", latitude: 37.5665, longitude: 126.9780),
+        PrayerCityPreset(id: "busan", englishName: "Busan", koreanName: "부산", urduName: "بوسان", hindiName: "बुसान", spanishName: "Busán", bengaliName: "বুসান", latitude: 35.1796, longitude: 129.0756),
+        PrayerCityPreset(id: "ansan", englishName: "Ansan", koreanName: "안산", urduName: "انسان", hindiName: "अंसान", spanishName: "Ansan", bengaliName: "আনসান", latitude: 37.3219, longitude: 126.8309),
+        PrayerCityPreset(id: "incheon", englishName: "Incheon", koreanName: "인천", urduName: "انچون", hindiName: "इंचियोन", spanishName: "Incheon", bengaliName: "ইনচিয়ন", latitude: 37.4563, longitude: 126.7052),
+        PrayerCityPreset(id: "fort_mcmurray", englishName: "Fort McMurray", koreanName: "포트맥머리", urduName: "فورٹ مکمرے", hindiName: "फ़ोर्ट मैकमरे", spanishName: "Fort McMurray", bengaliName: "ফোর্ট ম্যাকমারি", latitude: 56.7267, longitude: -111.3790),
+        PrayerCityPreset(id: "toronto", englishName: "Toronto", koreanName: "토론토", urduName: "ٹورنٹو", hindiName: "टोरंटो", spanishName: "Toronto", bengaliName: "টরন্টো", latitude: 43.6532, longitude: -79.3832),
+        PrayerCityPreset(id: "karachi", englishName: "Karachi", koreanName: "카라치", urduName: "کراچی", hindiName: "कराची", spanishName: "Karachi", bengaliName: "করাচি", latitude: 24.8607, longitude: 67.0011),
+        PrayerCityPreset(id: "makkah", englishName: "Makkah", koreanName: "메카", urduName: "مکہ مکرمہ", hindiName: "मक्का", spanishName: "La Meca", bengaliName: "মক্কা", latitude: 21.4225, longitude: 39.8262)
     ]
     static func findById(_ id: String?) -> PrayerCityPreset {
         defaultCities.first { $0.id == id } ?? defaultCities[0]

@@ -1,5 +1,5 @@
 // ReaderScreen.swift
-// Port of Android ReaderScreen.kt: Arabic Uthmani text + Korean/Urdu/English translations,
+// Port of Android ReaderScreen.kt: Arabic Uthmani text + translations in six languages,
 // font-size sliders, display modes, recitation modes, playback bar, bookmarks,
 // simplified Tajweed tinting (see Tajweed.swift — NOT full tajweed rules).
 
@@ -27,6 +27,19 @@ struct ReaderScreen: View {
     @State private var barAutoHidden = false
     /// Bumped to restart the 3 s auto-hide timer.
     @State private var barTimerToken = 0
+    /// Build 5 — transliteration line and word-by-word data for this
+    /// surah, fetched once per surah and refetched on language change.
+    @State private var transliteration: [Int: String] = [:]
+    @State private var wordByWord: [Int: [QuranApiService.WordMeaning]] = [:]
+    /// Build 5 — sheets.
+    @State private var tafsirAyah: AyahItem?
+    @State private var wordByWordAyah: AyahItem?
+    @State private var showTajweedGuide = false
+    /// Build 5 — offline download of this surah for the current reciter.
+    @StateObject private var downloads = DownloadStore.shared
+    @State private var isDownloading = false
+    @State private var downloadError: String?
+    @State private var showDownloadError = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -54,11 +67,14 @@ struct ReaderScreen: View {
                                 AyahCard(
                                     ayah: ayah,
                                     surah: surah,
+                                    transliteration: transliteration[ayah.ayahNumber] ?? "",
                                     isHighlighted: highlightedAyah == ayah.ayahNumber || audio.currentAyah == ayah.ayahNumber,
                                     isBookmarked: bookmarks.isBookmarked(surah: surah.number, ayah: ayah.ayahNumber),
                                     onBookmark: { bookmarks.toggle(surah: surah.number, ayah: ayah.ayahNumber, arabicText: ayah.arabicUthmani) },
                                     onPlayFromHere: { Task { await startPlayback(from: ayah.ayahNumber) } },
                                     onShare: { shareAyah = ayah },
+                                    onTafsir: settings.language == .korean ? nil : { tafsirAyah = ayah },
+                                    onWordTap: wordByWordAvailable ? { wordByWordAyah = ayah } : nil,
                                     onFullScreenTap: {
                                         if settings.hidePlayerBar { settings.hidePlayerBar = false; showPlayerBar() }
                                         else { isFullScreen.toggle(); restartBarTimer() }
@@ -107,8 +123,31 @@ struct ReaderScreen: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Button { showTajweedGuide = true } label: {
+                    Image(systemName: "book")
+                }
+                .accessibilityLabel(settings.language.creditTajweedGuide)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettingsSheet = true } label: {
                     Image(systemName: "textformat.size")
+                }
+            }
+            // Build 5 — offline download of this surah for the current
+            // reciter. Nothing downloads on its own: the user taps here,
+            // and the surah can be deleted from Settings afterwards.
+            ToolbarItem(placement: .topBarTrailing) {
+                if isDownloading {
+                    ProgressView()
+                        .accessibilityLabel(downloadingLabel)
+                } else if isDownloaded {
+                    Image(systemName: "checkmark.circle.fill")
+                        .accessibilityLabel(downloadedLabel)
+                } else {
+                    Button { Task { await downloadCurrentSurah() } } label: {
+                        Image(systemName: "arrow.down.circle")
+                    }
+                    .accessibilityLabel(downloadThisSurahLabel)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -187,6 +226,11 @@ struct ReaderScreen: View {
                 }
             }
         }
+        .alert(downloadLabel, isPresented: $showDownloadError) {
+            Button(settings.language.doneLabel) {}
+        } message: {
+            Text(downloadError ?? "")
+        }
         .overlay(alignment: .topTrailing) {
             if isFullScreen {
                 Button { isFullScreen.toggle() } label: {
@@ -212,7 +256,27 @@ struct ReaderScreen: View {
                 ShareSheet(activityItems: [image])
             }
         }
-        .task { await load() }
+        .sheet(item: $tafsirAyah) { ayah in
+            TafsirSheetView(
+                surah: surah, ayah: ayah, language: settings.language,
+                title: tafsirTitle(for: ayah.ayahNumber),
+                emptyText: tafsirEmptyText,
+                doneLabel: settings.language.doneLabel
+            )
+        }
+        .sheet(item: $wordByWordAyah) { ayah in
+            WordByWordSheetView(
+                ayah: ayah,
+                words: wordByWord[ayah.ayahNumber] ?? [],
+                title: settings.language.creditWordByWord,
+                hint: wordByWordHint,
+                doneLabel: settings.language.doneLabel
+            )
+        }
+        .sheet(isPresented: $showTajweedGuide) {
+            TajweedGuideView()
+        }
+        .task(id: settings.language) { await load() }
         .task(id: barTimerToken) {
             // Auto-hide the player bar 3 s after it appears or after the
             // last interaction with it. Tapping anywhere on the screen (or
@@ -230,6 +294,9 @@ struct ReaderScreen: View {
         .onChange(of: isFullScreen) { _, _ in restartBarTimer() }
         .onChange(of: settings.hidePlayerBar) { _, hidden in
             if !hidden { showPlayerBar() }
+        }
+        .onChange(of: settings.showTransliteration) { _, on in
+            if on { Task { await loadTransliterationIfNeeded() } }
         }
         // Tap anywhere reveals the bar while it is auto-hidden. The
         // high-priority gesture swallows that tap, so revealing the bar
@@ -261,17 +328,154 @@ struct ReaderScreen: View {
     private func load() async {
         isLoading = true
         loadError = nil
+        // A language switch refetches everything, so stale per-surah
+        // data (transliteration, word meanings) must not survive it.
+        transliteration = [:]
+        wordByWord = [:]
         do {
-            ayahs = try await QuranApiService.shared.fetchBilingualSurah(
+            ayahs = try await QuranApiService.shared.fetchSurah(
                 surahNumber: surah.number,
                 edition: settings.koreanEdition,
-                includeUrdu: settings.showUrduTranslation,
-                includeEnglish: settings.showEnglishTranslation
+                language: settings.language
             )
+            await loadTransliterationIfNeeded()
+            await loadWordByWordIfNeeded()
         } catch {
             loadError = error.localizedDescription
         }
         isLoading = false
+    }
+
+    /// Word-by-word is offered only where Quran.com has native word
+    /// translations: Urdu, English, Hindi, Bengali. Never Korean or
+    /// Spanish (decided 2026-12-05 — no native source for those).
+    private var wordByWordAvailable: Bool {
+        switch settings.language {
+        case .urdu, .english, .hindi, .bengali: return true
+        case .korean, .spanish: return false
+        }
+    }
+
+    /// Fetch the Roman transliteration for this surah once, when the
+    /// toggle is on. Best-effort: a failure just leaves the line hidden.
+    private func loadTransliterationIfNeeded() async {
+        guard settings.showTransliteration, transliteration.isEmpty else { return }
+        transliteration = (try? await QuranApiService.shared.fetchTransliteration(surahNumber: surah.number)) ?? [:]
+    }
+
+    /// Fetch word meanings for this surah once, when the language offers
+    /// word-by-word. Best-effort, like transliteration.
+    private func loadWordByWordIfNeeded() async {
+        guard wordByWordAvailable, wordByWord.isEmpty else { return }
+        wordByWord = (try? await QuranApiService.shared.fetchWordByWord(surahNumber: surah.number, language: settings.language)) ?? [:]
+    }
+
+    /// Build 5 — offline download of this surah for the current reciter.
+    /// Downloading is the user's choice: nothing downloads on its own,
+    /// and a downloaded surah can be deleted from Settings (per surah or
+    /// clear-all). The button refreshes on its own when the download
+    /// finishes (DownloadStore sends objectWillChange) or the reciter
+    /// changes (settings is an EnvironmentObject).
+    private var isDownloaded: Bool {
+        downloads.isDownloaded(surah: surah.number, reciter: settings.quranReciter)
+    }
+
+    private func downloadCurrentSurah() async {
+        guard !isDownloading, !isDownloaded else { return }
+        isDownloading = true
+        downloadError = nil
+        do {
+            try await downloads.downloadSurah(surah.number, reciter: settings.quranReciter)
+        } catch {
+            downloadError = error.localizedDescription
+            showDownloadError = true
+        }
+        isDownloading = false
+    }
+
+    /// Table D download labels. D16/D17/D19/D21 wording is the approved
+    /// EN/HI/ES/BN; KO/UR are drafted from the app's own vocabulary (the
+    /// table never drafted them), matching the SettingsScreen drafts.
+    private var downloadLabel: String {
+        switch settings.language {
+        case .korean: return "다운로드"
+        case .urdu: return "ڈاؤن لوڈ"
+        case .english: return "Download"
+        case .hindi: return "डाउनलोड करें"
+        case .spanish: return "Descargar"
+        case .bengali: return "ডাউনলোড করুন"
+        }
+    }
+
+    private var downloadedLabel: String {
+        switch settings.language {
+        case .korean: return "다운로드됨"
+        case .urdu: return "ڈاؤن لوڈ ہو گیا"
+        case .english: return "Downloaded"
+        case .hindi: return "डाउनलोड हो गया"
+        case .spanish: return "Descargado"
+        case .bengali: return "ডাউনলোড হয়েছে"
+        }
+    }
+
+    private var downloadThisSurahLabel: String {
+        switch settings.language {
+        case .korean: return "이 수라 다운로드"
+        case .urdu: return "یہ سورہ ڈاؤن لوڈ کریں"
+        case .english: return "Download this Surah"
+        case .hindi: return "यह सूरह डाउनलोड करें"
+        case .spanish: return "Descargar esta Surah"
+        case .bengali: return "এই সূরাটি ডাউনলোড করুন"
+        }
+    }
+
+    private var downloadingLabel: String {
+        switch settings.language {
+        case .korean: return "다운로드 중…"
+        case .urdu: return "ڈاؤن لوڈ ہو رہا ہے…"
+        case .english: return "Downloading…"
+        case .hindi: return "डाउनलोड हो रहा है…"
+        case .spanish: return "Descargando…"
+        case .bengali: return "ডাউনলোড হচ্ছে…"
+        }
+    }
+
+    /// Tafsir sheet title (D2). English/Hindi/Spanish/Bengali are the
+    /// approved label-file wording; Korean/Urdu were not drafted there
+    /// and follow the Hindi pattern — they need a native review.
+    private func tafsirTitle(for ayah: Int) -> String {
+        switch settings.language {
+        case .korean: return "\(ayah)번 아야의 타프시르"
+        case .urdu: return "آیت \(ayah) کی تفسیر"
+        case .english: return "Tafsir of Ayah \(ayah)"
+        case .hindi: return "आयत \(ayah) की तफ़सीर"
+        case .spanish: return "Tafsir de la Ayah \(ayah)"
+        case .bengali: return "আয়াত \(ayah)-এর তাফসির"
+        }
+    }
+
+    /// Tafsir empty state (D3).
+    private var tafsirEmptyText: String {
+        switch settings.language {
+        case .korean: return "이 아야에 대한 타프시르가 없습니다"
+        case .urdu: return "اس آیت کے لیے کوئی تفسیر دستیاب نہیں ہے"
+        case .english: return "No tafsir available for this Ayah"
+        case .hindi: return "इस आयत के लिए कोई तफ़सीर उपलब्ध नहीं है"
+        case .spanish: return "No hay tafsir disponible para esta Ayah"
+        case .bengali: return "এই আয়াতের জন্য কোনো তাফসীর পাওয়া যায়নি"
+        }
+    }
+
+    /// Word-by-word hint (D8), shown at the top of the word sheet.
+    private var wordByWordHint: String {
+        switch settings.language {
+        case .korean: return "단어를 눌러 뜻을 확인하세요"
+        case .urdu: return "معنی دیکھنے کے لیے کسی لفظ پر ٹیپ کریں"
+        case .english: return "Tap a word to see its meaning"
+        case .hindi: return "अर्थ देखने के लिए किसी शब्द पर टैप करें"
+        case .spanish: return "Toca una palabra para ver su significado"
+        case .bengali: return "অর্থ দেখতে কোনো শব্দে ট্যাপ করুন"
+        }
     }
 
     private var translationFontSizeForSharing: Double {
@@ -279,6 +483,9 @@ struct ReaderScreen: View {
         case .korean: return settings.koreanFontSize
         case .urdu: return settings.urduFontSize
         case .english: return settings.englishFontSize
+        case .hindi: return settings.hindiFontSize
+        case .spanish: return settings.spanishFontSize
+        case .bengali: return settings.bengaliFontSize
         }
     }
 
@@ -366,9 +573,9 @@ struct ReaderScreen: View {
                     Image(systemName: "speaker.wave.2.fill")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    barTranslationButton(.korean, item: item)
-                    barTranslationButton(.urdu, item: item)
-                    barTranslationButton(.english, item: item)
+                    ForEach(AppLanguage.allCases, id: \.self) { language in
+                        barTranslationButton(language, item: item)
+                    }
                     Spacer()
                 }
                 .padding(.horizontal)
@@ -402,6 +609,9 @@ struct ReaderScreen: View {
         case .korean: item.koreanTranslation
         case .urdu: item.urduTranslation
         case .english: item.englishTranslation
+        case .hindi: item.hindiTranslation
+        case .spanish: item.spanishTranslation
+        case .bengali: item.bengaliTranslation
         }
         if !text.isEmpty {
             let isActive = audio.isPlaying && audio.currentAyah == item.ayahNumber && audio.playingTranslationLanguage == language
@@ -449,16 +659,121 @@ private struct BarRevealTap: ViewModifier {
     }
 }
 
+// MARK: - Tafsir sheet (build 5)
+
+/// One ayah's tafsir, fetched when the sheet opens. Shows the approved
+/// empty-state text when the edition has no tafsir for this ayah.
+private struct TafsirSheetView: View {
+    let surah: SurahInfo
+    let ayah: AyahItem
+    let language: AppLanguage
+    let title: String
+    let emptyText: String
+    let doneLabel: String
+
+    @State private var tafsirText: String?
+    @State private var isLoading = true
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if isLoading {
+                    ProgressView().padding()
+                } else if let tafsirText {
+                    Text(tafsirText)
+                        .multilineTextAlignment(language == .urdu ? .trailing : .leading)
+                        .padding()
+                } else {
+                    Text(emptyText)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding()
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(doneLabel) { dismiss() }
+                }
+            }
+        }
+        .task {
+            tafsirText = await QuranApiService.shared.fetchTafsir(
+                surahNumber: surah.number, ayahNumber: ayah.ayahNumber, language: language
+            )
+            isLoading = false
+        }
+    }
+}
+
+// MARK: - Word-by-word sheet (build 5)
+
+/// The tapped ayah's words with their translation and transliteration.
+/// Only offered for Urdu, English, Hindi and Bengali — never Korean or
+/// Spanish, which have no native word source (decided 2026-12-05).
+private struct WordByWordSheetView: View {
+    let ayah: AyahItem
+    let words: [QuranApiService.WordMeaning]
+    let title: String
+    let hint: String
+    let doneLabel: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(hint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(Array(words.enumerated()), id: \.offset) { _, word in
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(word.text)
+                            .font(.system(size: 22))
+                        if !word.transliteration.isEmpty {
+                            Text(word.transliteration)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if !word.translation.isEmpty {
+                            Text(word.translation)
+                                .font(.subheadline)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(doneLabel) { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Ayah card
 
 struct AyahCard: View {
     let ayah: AyahItem
     let surah: SurahInfo
+    /// Build 5 — Roman transliteration line for this ayah ("" when off).
+    var transliteration: String = ""
     let isHighlighted: Bool
     let isBookmarked: Bool
     let onBookmark: () -> Void
     let onPlayFromHere: () -> Void
     var onShare: (() -> Void)? = nil
+    /// Build 5 — nil for Korean (no tafsir source); otherwise opens the tafsir sheet.
+    var onTafsir: (() -> Void)? = nil
+    /// Build 5 — nil for Korean/Spanish (no native word source); otherwise opens word-by-word.
+    var onWordTap: (() -> Void)? = nil
     var onFullScreenTap: (() -> Void)? = nil
 
     @EnvironmentObject private var settings: AppSettings
@@ -489,6 +804,14 @@ struct AyahCard: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(settings.language.shareLabel)
+                if let onTafsir {
+                    Button(action: onTafsir) {
+                        Image(systemName: "text.book.closed").font(.caption)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(settings.language.creditTafsir)
+                }
             }
             // Arabic (Uthmani). Amiri-style: use the system serif fallback on iOS;
             // bundle Amiri.ttf in Assets if a closer match is wanted (see README).
@@ -498,9 +821,11 @@ struct AyahCard: View {
                     fontSize: settings.arabicFontSize,
                     enabled: settings.showTajweedColors
                 )
-                .onTapGesture { onFullScreenTap?() }
+                .onTapGesture {
+                    if let onWordTap { onWordTap() } else { onFullScreenTap?() }
+                }
             }
-            // Translations, per display mode.
+            // Translation (selected language only, build 5) + transliteration.
             if settings.displayMode != .arabicOnly {
                 let translation = ayah.translation(for: settings.language)
                 if !translation.isEmpty {
@@ -511,20 +836,12 @@ struct AyahCard: View {
                         .foregroundStyle(.primary)
                         .onTapGesture { onFullScreenTap?() }
                 }
-                if settings.showUrduTranslation, !ayah.urduTranslation.isEmpty, settings.language != .urdu {
-                    Text(ayah.urduTranslation)
-                        .font(.system(size: settings.urduFontSize))
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .onTapGesture { onFullScreenTap?() }
-                }
-                if settings.showEnglishTranslation, !ayah.englishTranslation.isEmpty, settings.language != .english {
-                    Text(ayah.englishTranslation)
-                        .font(.system(size: settings.englishFontSize))
+                if settings.showTransliteration, !transliteration.isEmpty {
+                    Text(transliteration)
+                        .font(.system(size: max(11, translationFontSize - 2)))
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .foregroundStyle(.secondary)
-                        .onTapGesture { onFullScreenTap?() }
                 }
                 if settings.showFootnotes, !ayah.footnotes.isEmpty {
                     Text(ayah.footnotes)
@@ -545,6 +862,9 @@ struct AyahCard: View {
         case .korean: return settings.koreanFontSize
         case .urdu: return settings.urduFontSize
         case .english: return settings.englishFontSize
+        case .hindi: return settings.hindiFontSize
+        case .spanish: return settings.spanishFontSize
+        case .bengali: return settings.bengaliFontSize
         }
     }
 
@@ -581,10 +901,18 @@ struct ReaderSettingsSheet: View {
                     }
                     fontSlider(settings.language.urduFontLabel, value: $settings.urduFontSize, range: 14...26)
                     fontSlider(settings.language.englishFontLabel, value: $settings.englishFontSize, range: 13...22)
+                    if settings.language == .hindi {
+                        fontSlider(AppLanguage.hindi.nativeLabel, value: $settings.hindiFontSize, range: 13...22)
+                    }
+                    if settings.language == .spanish {
+                        fontSlider(AppLanguage.spanish.nativeLabel, value: $settings.spanishFontSize, range: 13...22)
+                    }
+                    if settings.language == .bengali {
+                        fontSlider(AppLanguage.bengali.nativeLabel, value: $settings.bengaliFontSize, range: 13...22)
+                    }
                 }
                 Section(settings.language.translationsLabel) {
-                    Toggle(settings.language.showUrduLabel, isOn: $settings.showUrduTranslation)
-                    Toggle(settings.language.showEnglishLabel, isOn: $settings.showEnglishTranslation)
+                    Toggle(settings.language.creditTransliteration, isOn: $settings.showTransliteration)
                     Toggle(settings.language.showFootnotesLabel, isOn: $settings.showFootnotes)
                 }
                 if settings.language == .korean {

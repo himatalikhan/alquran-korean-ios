@@ -37,11 +37,14 @@ final class AppSettings: ObservableObject {
     @Published var englishFontSize: Double = 15 { // 13–22, default 15sp
         didSet { defaults.set(englishFontSize, forKey: "english_font_sp") }
     }
-    @Published var showUrduTranslation: Bool = true {
-        didSet { defaults.set(showUrduTranslation, forKey: "show_urdu") }
+    @Published var hindiFontSize: Double = 15 { // 13–22, default 15sp
+        didSet { defaults.set(hindiFontSize, forKey: "hindi_font_sp") }
     }
-    @Published var showEnglishTranslation: Bool = true {
-        didSet { defaults.set(showEnglishTranslation, forKey: "show_english") }
+    @Published var spanishFontSize: Double = 15 { // 13–22, default 15sp
+        didSet { defaults.set(spanishFontSize, forKey: "spanish_font_sp") }
+    }
+    @Published var bengaliFontSize: Double = 15 { // 13–22, default 15sp
+        didSet { defaults.set(bengaliFontSize, forKey: "bengali_font_sp") }
     }
     @Published var koreanEdition: KoreanEdition = .rowwad {
         didSet { defaults.set(koreanEdition.rawValue, forKey: "korean_edition") }
@@ -54,6 +57,11 @@ final class AppSettings: ObservableObject {
     }
     @Published var showFootnotes: Bool = true {
         didSet { defaults.set(showFootnotes, forKey: "show_footnotes") }
+    }
+    /// Roman transliteration line under each ayah (AlQuran Cloud
+    /// en.transliteration). Off by default; toggled in Reader settings.
+    @Published var showTransliteration: Bool = false {
+        didSet { defaults.set(showTransliteration, forKey: "show_transliteration") }
     }
     @Published var quranReciter: QuranReciter = .shatri {
         didSet { defaults.set(quranReciter.rawValue, forKey: "quran_reciter") }
@@ -133,15 +141,20 @@ final class AppSettings: ObservableObject {
         if defaults.object(forKey: "korean_font_sp") != nil { koreanFontSize = min(max(defaults.double(forKey: "korean_font_sp"), 13), 22) }
         if defaults.object(forKey: "urdu_font_sp") != nil { urduFontSize = min(max(defaults.double(forKey: "urdu_font_sp"), 14), 26) }
         if defaults.object(forKey: "english_font_sp") != nil { englishFontSize = min(max(defaults.double(forKey: "english_font_sp"), 13), 22) }
-        if defaults.object(forKey: "show_urdu") != nil { showUrduTranslation = defaults.bool(forKey: "show_urdu") }
-        if defaults.object(forKey: "show_english") != nil { showEnglishTranslation = defaults.bool(forKey: "show_english") }
+        if defaults.object(forKey: "hindi_font_sp") != nil { hindiFontSize = min(max(defaults.double(forKey: "hindi_font_sp"), 13), 22) }
+        if defaults.object(forKey: "spanish_font_sp") != nil { spanishFontSize = min(max(defaults.double(forKey: "spanish_font_sp"), 13), 22) }
+        if defaults.object(forKey: "bengali_font_sp") != nil { bengaliFontSize = min(max(defaults.double(forKey: "bengali_font_sp"), 13), 22) }
         if let raw = defaults.string(forKey: "korean_edition") { koreanEdition = KoreanEdition.from(key: raw) }
         if defaults.object(forKey: "playback_speed") != nil { playbackSpeed = min(max(defaults.double(forKey: "playback_speed"), 0.5), 2.0) }
         if let raw = defaults.string(forKey: "app_theme_mode"), let m = AppThemeMode(rawValue: raw) { themeMode = m }
         if defaults.object(forKey: "show_footnotes") != nil { showFootnotes = defaults.bool(forKey: "show_footnotes") }
+        if defaults.object(forKey: "show_transliteration") != nil { showTransliteration = defaults.bool(forKey: "show_transliteration") }
         if let raw = defaults.string(forKey: "recitation_mode"), let m = RecitationMode(rawValue: raw) { recitationMode = m }
         if let raw = defaults.string(forKey: "quran_reciter"), let r = QuranReciter(rawValue: raw) { quranReciter = r }
-        if let raw = defaults.string(forKey: "translation_voice"), let v = TranslationVoice(rawValue: raw) { translationVoice = v }
+        if let raw = defaults.string(forKey: "translation_voice") {
+            if raw == "urdu_farhat" { translationVoice = .urduShamshad; defaults.set(TranslationVoice.urduShamshad.rawValue, forKey: "translation_voice") }
+            else if let v = TranslationVoice(rawValue: raw) { translationVoice = v }
+        }
         if defaults.object(forKey: "auto_scroll_audio_sync") != nil { autoScrollOnAudioSync = defaults.bool(forKey: "auto_scroll_audio_sync") }
         if defaults.object(forKey: "hide_player_bar") != nil { hidePlayerBar = defaults.bool(forKey: "hide_player_bar") }
         if let raw = defaults.string(forKey: "repeat_scope"), let s = RepeatScope(rawValue: raw) { repeatScope = s }

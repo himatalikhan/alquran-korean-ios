@@ -3,6 +3,7 @@
 // Parchment Light, or System.
 
 import SwiftUI
+import AppIntents
 
 @main
 struct AlQuranKoreanApp: App {
@@ -44,6 +45,64 @@ struct ContentView: View {
                 .tabItem { Label(settings.language.settingsTab, systemImage: "gearshape.fill") }
         }
         .tint(.emerald)
+    }
+}
+
+// MARK: - Siri shortcut (build 5)
+
+/// "Play Surah Al-Baqarah" (Table D, D15): Siri fills the surah parameter
+/// from speech, the intent stores the resolved surah number and opens the
+/// app (openAppWhenRun), and HomeScreen consumes the stored number once
+/// and opens that surah. No entitlement is needed for AppIntents.
+struct PlaySurahIntent: AppIntent {
+    static var title: LocalizedStringResource = "Play Surah"
+    static var description = IntentDescription("Play a surah's recitation in Al-Quran Korean.")
+    static var openAppWhenRun: Bool = true
+
+    @Parameter(title: "Surah", description: "Surah name or number, for example Al-Baqarah or 2", requestValueDialog: "Which surah should I play?")
+    var surah: String = "Al-Baqarah"
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Play Surah \(\.$surah)")
+    }
+
+    func perform() async throws -> some IntentResult {
+        UserDefaults.standard.set(Self.resolveSurah(from: surah), forKey: "siri_requested_surah")
+        return .result()
+    }
+
+    /// "2", "Surah 2", "Al-Baqarah" -> 2. Falls back to 1 (Al-Fatihah)
+    /// when nothing matches.
+    static func resolveSurah(from input: String) -> Int {
+        let cleaned = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "surah", with: "")
+            .replacingOccurrences(of: "sura", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let n = Int(cleaned), (1...114).contains(n) { return n }
+        for info in SurahCatalog.allSurahs {
+            let name = info.transliteratedName.lowercased()
+            if name == cleaned || name.contains(cleaned) || cleaned.contains(name) {
+                return info.number
+            }
+        }
+        return 1
+    }
+}
+
+/// Surfaces the intent in the Shortcuts app so the user can say
+/// "Play Surah in Al-Quran Korean" (and Siri fills in the surah name).
+struct QuranShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: PlaySurahIntent(),
+            phrases: [
+                "Play Surah in \(.applicationName)",
+                "Play a Surah in \(.applicationName)"
+            ],
+            shortTitle: "Play Surah",
+            systemImageName: "play.circle.fill"
+        )
     }
 }
 

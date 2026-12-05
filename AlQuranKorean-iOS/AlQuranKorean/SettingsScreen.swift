@@ -6,6 +6,8 @@ import SwiftUI
 
 struct SettingsScreen: View {
     @EnvironmentObject private var settings: AppSettings
+    /// Build 5 — offline downloads (DownloadStore lives in AudioService.swift).
+    @StateObject private var downloads = DownloadStore.shared
     @State private var reminderStatus: String?
 
     var body: some View {
@@ -70,6 +72,43 @@ struct SettingsScreen: View {
                     Toggle(settings.language.tajweedLabel, isOn: $settings.showTajweedColors)
                 }
 
+                // Build 5 — offline downloads: downloaded surahs, storage
+                // used, delete per surah, clear all. Downloads are per
+                // reciter and live in Application Support (see DownloadStore).
+                Section(downloadsSectionTitle) {
+                    if downloads.downloadedSurahs.isEmpty {
+                        Text(noDownloadsLabel)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(downloadedStorageLabel)
+                            .font(.subheadline)
+                        ForEach(downloads.downloadedSurahs.sorted(), id: \.self) { number in
+                            HStack {
+                                if let surah = SurahCatalog.surah(number: number) {
+                                    Text(surah.localizedTitle(language: settings.language))
+                                } else {
+                                    Text("Surah \(number)")
+                                }
+                                Spacer()
+                                Text(downloadedStateLabel)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Button(role: .destructive) {
+                                    downloads.deleteDownload(surah: number)
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(deleteDownloadLabel)
+                            }
+                        }
+                        Button(clearAllDownloadsLabel, role: .destructive) {
+                            downloads.deleteAll()
+                        }
+                    }
+                }
+
                 Section(settings.language.dailyReminderSection) {
                     Toggle(settings.language.dailyReminderLabel, isOn: $settings.dailyReminderEnabled)
                         .onChange(of: settings.dailyReminderEnabled) { _, _ in Task { await applyReminder() } }
@@ -119,20 +158,29 @@ struct SettingsScreen: View {
 
                 Section(settings.language.creditsSection) {
                     creditRow(settings.language.creditArabicText, "King Fahd Complex (KFGQPC), via Quran.com / AlQuran Cloud")
-                    creditRow(settings.language.creditKoreanTranslation, "Rowwad Translation Center · Dr. Hamid Choi")
-                    creditRow(settings.language.creditUrduTranslation, "Fateh Muhammad Jalandhry")
-                    creditRow(settings.language.creditEnglishTranslation, "Mufti Taqi Usmani")
-                    creditRow(settings.language.creditArabicRecitation, "Qari Abu Bakr Al-Shatri · EveryAyah")
+                    creditRow(settings.language.creditKoreanTranslation, "Rowwad Translation Center · Dr. Hamid Choi · via QuranEnc")
+                    creditRow(settings.language.creditUrduTranslation, "Fateh Muhammad Jalandhry · via AlQuran Cloud")
+                    creditRow(settings.language.creditEnglishTranslation, "Mufti Taqi Usmani · via fawazahmed0 quran-api (jsDelivr)")
+                    creditRow(settings.language.creditHindiTranslation, "Suhel Farooq Khan and Saifur Rahman Nadwi · via AlQuran Cloud")
+                    creditRow(settings.language.creditSpanishTranslation, "Julio Cortes · via AlQuran Cloud")
+                    creditRow(settings.language.creditBengaliTranslation, "Muhiuddin Khan · via AlQuran Cloud")
+                    creditRow(settings.language.creditTransliteration, "English Transliteration edition · via AlQuran Cloud")
+                    creditRow(settings.language.creditTafsir, "Ibn Kathir (Urdu, English) · Fathul Majid (Bengali) via Quran.com · Mokhtasar (Hindi, Spanish, Bengali) via spa5k")
+                    creditRow(settings.language.creditWordByWord, "Word meanings and transliteration · Quran.com API")
+                    creditRow(settings.language.creditTajweedGuide, "Guide checked against Suffah Quran, surahquran.com and equranschool.com")
+                    creditRow(settings.language.creditArabicRecitation, "Abu Bakr Al-Shatri · Abdul Basit · Mishari Al-Afasy · Saud Al-Shuraim — EveryAyah / Quran.com")
+                    creditRow(settings.language.creditTranslationAudio, "Shamshad Ali Khan (Urdu) · Ibrahim Walk (English) · EveryAyah")
                     creditRow(settings.language.creditKoreanRecitation, "Qari Waheed Zafar Qasmi + Korean · Aswat Al-Islam")
-                    creditRow(settings.language.creditFullSurah, "Sheikh Saud Al-Shuraim + Korean · R2 stream")
-                    creditRow(settings.language.creditKoreanStream, "Korean translation voice recorded in 2000")
+                    creditRow(settings.language.creditFullSurah, "Sheikh Saud Al-Shuraim + Korean · Cloudflare R2 stream")
+                    creditRow(settings.language.creditKoreanStream, "Korean translation voice, recorded by Zubair Ahmed in 2000")
+                    creditRow(settings.language.creditPrayerTimes, "Prayer times · Aladhan API (aladhan.com)")
                 }
 
                 Section(settings.language.aboutSection) {
                     HStack {
                         Text(settings.language.versionLabel)
                         Spacer()
-                        Text("1.0 (4)")
+                        Text("1.0 (5)")
                             .foregroundStyle(.secondary)
                     }
                     Text(settings.language.aboutText)
@@ -141,6 +189,80 @@ struct SettingsScreen: View {
                 }
             }
             .navigationTitle(settings.language.settingsTitle)
+        }
+    }
+
+    /// Build 5 — Downloads labels. D17/D18/D20 are the approved Table D
+    /// wording (EN/HI/ES/BN); KO/UR follow the app's existing vocabulary
+    /// (the table never drafted them). The section title, clear-all and
+    /// empty state have no table row at all and are drafted here.
+    private var downloadsSectionTitle: String {
+        switch settings.language {
+        case .korean: return "다운로드"
+        case .urdu: return "ڈاؤن لوڈ"
+        case .english: return "Downloads"
+        case .hindi: return "डाउनलोड"
+        case .spanish: return "Descargas"
+        case .bengali: return "ডাউনলোড"
+        }
+    }
+
+    private var noDownloadsLabel: String {
+        switch settings.language {
+        case .korean: return "다운로드한 수라가 없습니다"
+        case .urdu: return "کوئی ڈاؤن لوڈ شدہ سورہ نہیں ہے"
+        case .english: return "No surahs downloaded yet"
+        case .hindi: return "अभी तक कोई सूरह डाउनलोड नहीं हुई है"
+        case .spanish: return "Aún no hay suras descargadas"
+        case .bengali: return "এখনো কোনো সূরা ডাউনলোড হয়নি"
+        }
+    }
+
+    /// Table D, D20 ("Downloaded: X MB") with the total size filled in.
+    private var downloadedStorageLabel: String {
+        let size = String(format: "%.1f", downloads.totalSizeMB)
+        switch settings.language {
+        case .korean: return "다운로드: \(size) MB"
+        case .urdu: return "ڈاؤن لوڈ: \(size) MB"
+        case .english: return "Downloaded: \(size) MB"
+        case .hindi: return "डाउनलोड: \(size) MB"
+        case .spanish: return "Descargado: \(size) MB"
+        case .bengali: return "ডাউনলোড করা: \(size) MB"
+        }
+    }
+
+    /// Table D, D17 ("Downloaded").
+    private var downloadedStateLabel: String {
+        switch settings.language {
+        case .korean: return "다운로드됨"
+        case .urdu: return "ڈاؤن لوڈ ہو گیا"
+        case .english: return "Downloaded"
+        case .hindi: return "डाउनलोड हो गया"
+        case .spanish: return "Descargado"
+        case .bengali: return "ডাউনলোড হয়েছে"
+        }
+    }
+
+    /// Table D, D18 ("Delete download").
+    private var deleteDownloadLabel: String {
+        switch settings.language {
+        case .korean: return "다운로드 삭제"
+        case .urdu: return "ڈاؤن لوڈ حذف کریں"
+        case .english: return "Delete download"
+        case .hindi: return "डाउनलोड हटाएँ"
+        case .spanish: return "Eliminar descarga"
+        case .bengali: return "ডাউনলোড মুছে ফেলুন"
+        }
+    }
+
+    private var clearAllDownloadsLabel: String {
+        switch settings.language {
+        case .korean: return "모두 삭제"
+        case .urdu: return "سب حذف کریں"
+        case .english: return "Clear all downloads"
+        case .hindi: return "सभी डाउनलोड हटाएँ"
+        case .spanish: return "Eliminar todas las descargas"
+        case .bengali: return "সব ডাউনলোড মুছে ফেলুন"
         }
     }
 

@@ -158,9 +158,23 @@ final class AudioService: ObservableObject {
         guard !ayahs.isEmpty, startAyah <= ayahs.count else { return }
         let generation = playbackGeneration + 1
         playbackGeneration = generation
-        guard let url = settings.quranReciter.chapterAudioURL(surahNumber: surah) else { return }
-        let chapterTimings = (try? await QuranApiService.shared.fetchReciterVerseTimings(
-            surahNumber: surah, reciterId: settings.quranReciter.quranComId)) ?? []
+        // Offline download (build 5): play the downloaded whole-surah
+        // file when the surah was downloaded for this reciter; stream
+        // otherwise. Timings are cached on first fetch, so a downloaded
+        // surah also plays fully offline (timings need no network then).
+        let url = DownloadStore.shared.localChapterFileURL(surah: surah, reciter: settings.quranReciter)
+            ?? settings.quranReciter.chapterAudioURL(surahNumber: surah)
+        guard let url else { return }
+        let chapterTimings: [VerseTiming]
+        if let cached = DownloadStore.shared.cachedTimings(surah: surah, reciter: settings.quranReciter) {
+            chapterTimings = cached
+        } else {
+            chapterTimings = (try? await QuranApiService.shared.fetchReciterVerseTimings(
+                surahNumber: surah, reciterId: settings.quranReciter.quranComId)) ?? []
+            if !chapterTimings.isEmpty {
+                DownloadStore.shared.saveTimings(chapterTimings, surah: surah, reciter: settings.quranReciter)
+            }
+        }
         guard !chapterTimings.isEmpty else {
             audioError = "Could not load reciter timings"; return
         }
@@ -196,15 +210,23 @@ final class AudioService: ObservableObject {
         removeNotificationObservers()
         currentAyah = ayah
         let url: URL?
-        switch mode {
-        case .bilingualVerseSync, .arabicVerseSync, .koreanVerseSync:
-            if let folder = settings.quranReciter.everyAyahFolder {
-                url = URL(string: "https://everyayah.com/data/\(folder)/\(String(format: "%03d%03d", surah, ayah)).mp3")
-            } else {
+        // Offline download (build 5): play the downloaded 64kbps file for
+        // this ayah when the surah was downloaded for the current reciter;
+        // stream from EveryAyah otherwise. localFileURL is nil unless the
+        // file is on disk, so a missing/partial download just streams.
+        if let local = DownloadStore.shared.localFileURL(surah: surah, ayah: ayah, reciter: settings.quranReciter) {
+            url = local
+        } else {
+            switch mode {
+            case .bilingualVerseSync, .arabicVerseSync, .koreanVerseSync:
+                if let folder = settings.quranReciter.everyAyahFolder {
+                    url = URL(string: "https://everyayah.com/data/\(folder)/\(String(format: "%03d%03d", surah, ayah)).mp3")
+                } else {
+                    url = QuranApiService.buildShatriEveryAyahURL(surahNumber: surah, ayahNumber: ayah)
+                }
+            default:
                 url = QuranApiService.buildShatriEveryAyahURL(surahNumber: surah, ayahNumber: ayah)
             }
-        default:
-            url = QuranApiService.buildShatriEveryAyahURL(surahNumber: surah, ayahNumber: ayah)
         }
         guard let url else { return }
         audioError = nil
@@ -275,16 +297,47 @@ final class AudioService: ObservableObject {
         }
     }
 
+    /// Best-effort male voice for a language (build 5: every speaking
+    /// voice must be male, never female). iOS exposes no gender on
+    /// AVSpeechSynthesisVoice, so this matches the voice name against the
+    /// known male system voices per language — Daniel / Fred / Alex for
+    /// English, Jorge / Diego / Juan for Spanish. For Korean, Urdu, Hindi
+    /// and Bengali no male voice names are known to ship with iOS, so
+    /// those return nil and the caller uses the default voice for the
+    /// locale (the settled rule: use whatever voice is available when no
+    /// male voice exists). Returns nil when no male voice is installed.
+    private static func preferredMaleVoice(for speechCode: String) -> AVSpeechSynthesisVoice? {
+        let maleNamesByLanguage: [String: [String]] = [
+            "en": ["daniel", "fred", "alex", "aaron", "albert", "gordon", "ralph", "junior", "thomas"],
+            "es": ["jorge", "diego", "juan"]
+        ]
+        let prefix = String(speechCode.prefix(2))
+        guard let maleNames = maleNamesByLanguage[prefix], !maleNames.isEmpty else { return nil }
+        let voices = AVSpeechSynthesisVoice.speechVoices()
+        // Exact locale first (e.g. es-ES), then any voice for the language.
+        let ordered = voices.filter { $0.language == speechCode }
+            + voices.filter { $0.language != speechCode && $0.language.hasPrefix(prefix) }
+        for voice in ordered {
+            let words = voice.name.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+            if maleNames.contains(where: { words.contains($0) }) { return voice }
+        }
+        return nil
+    }
+
     /// Read the translation aloud with the device's own voice, in the
-    /// chosen language (Korean / Urdu / English). Used when no recorded
-    /// translation audio exists for that language.
+    /// interface language. Used when no recorded translation audio exists
+    /// for that language.
     private func speakTranslation(surah: Int, ayah: Int, language: AppLanguage? = nil) async {
         let language = language ?? settings.language
         guard let item = ayahs.first(where: { $0.ayahNumber == ayah }) else { return }
         let text = item.translation(for: language)
         guard !text.isEmpty else { return }
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: language.speechCode)
+        // Build 5 — male-voice rule: prefer a male device voice for the
+        // language when one is installed; fall back to the default voice
+        // for the locale when none exists (never silence).
+        utterance.voice = Self.preferredMaleVoice(for: language.speechCode)
+            ?? AVSpeechSynthesisVoice(language: language.speechCode)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(max(0.5, min(2.0, playbackSpeed)))
         // Safety timeout: if the device voice never finishes (no voice
         // installed, audio route gone), stop waiting instead of stalling
@@ -317,6 +370,11 @@ final class AudioService: ObservableObject {
     private func playTranslationVoice(surah: Int, ayah: Int) async {
         removeNotificationObservers()
         let voice = settings.translationVoice
+        // The language whose text is shown (and whose text TTS must read
+        // if the recording fails). NOT voice.language: for Hindi the voice
+        // is .urduShamshad, whose .language is .urdu — falling back to it
+        // would read Urdu text while Hindi is on screen.
+        let displayLanguage = settings.language
         // Device voice: read the translation aloud in the interface language.
         if voice == .device {
             await speakTranslation(surah: surah, ayah: ayah)
@@ -327,13 +385,13 @@ final class AudioService: ObservableObject {
         if voice == .koreanQuranEnc {
             await probeTranslationAudioIfNeeded()
             if translationAudioAvailable == false {
-                await speakTranslation(surah: surah, ayah: ayah, language: .korean)
+                await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
                 advanceAfterAyah(); return
             }
         }
         guard let url = QuranApiService.buildTranslationVoiceURL(
             voice: voice, editionKey: settings.koreanEdition.apiKey, surahNumber: surah, ayahNumber: ayah) else {
-            await speakTranslation(surah: surah, ayah: ayah, language: voice.language)
+            await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
             advanceAfterAyah(); return
         }
         let item = AVPlayerItem(url: url)
@@ -343,7 +401,7 @@ final class AudioService: ObservableObject {
         translationStatusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
                 if observed.status == .failed, let self {
-                    await self.speakTranslation(surah: surah, ayah: ayah, language: voice.language)
+                    await self.speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
                     self.advanceAfterAyah()
                 }
             }
@@ -364,6 +422,9 @@ final class AudioService: ObservableObject {
     /// both, which broke chapter sync after the first ayah).
     private func playTranslationVoiceSeparate(surah: Int, ayah: Int) async {
         let voice = settings.translationVoice
+        // See playTranslationVoice: TTS fallbacks must read the displayed
+        // language, never the recording's language (Hindi + Shamshad).
+        let displayLanguage = settings.language
         if voice == .device {
             await speakTranslation(surah: surah, ayah: ayah)
             return
@@ -371,13 +432,13 @@ final class AudioService: ObservableObject {
         if voice == .koreanQuranEnc {
             await probeTranslationAudioIfNeeded()
             if translationAudioAvailable == false {
-                await speakTranslation(surah: surah, ayah: ayah, language: .korean)
+                await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
                 return
             }
         }
         guard let url = QuranApiService.buildTranslationVoiceURL(
             voice: voice, editionKey: settings.koreanEdition.apiKey, surahNumber: surah, ayahNumber: ayah) else {
-            await speakTranslation(surah: surah, ayah: ayah, language: voice.language)
+            await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
             return
         }
         let item = AVPlayerItem(url: url)
@@ -393,7 +454,7 @@ final class AudioService: ObservableObject {
             // No duration = the file did not load: read the translation
             // aloud instead of silently waiting 2 seconds.
             translationPlayer.pause()
-            await speakTranslation(surah: surah, ayah: ayah, language: voice.language)
+            await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
             return
         }
         translationPlayer.pause()
@@ -421,16 +482,24 @@ final class AudioService: ObservableObject {
 
     /// Recorded voice for a translation language: the voice chosen in
     /// Settings when it reads that language, else the default recorded
-    /// voice for the language (Shamshad Ali Khan for Urdu, Ibrahim Walk
-    /// for English, QuranEnc for Korean — which falls back to the device
-    /// voice, since QuranEnc hosts no Korean translation audio).
+    /// voice for the language (Shamshad Ali Khan for Urdu — and for Hindi,
+    /// which reuses the Urdu recording; Ibrahim Walk for English; QuranEnc
+    /// for Korean, which falls back to the device voice, since QuranEnc
+    /// hosts no Korean translation audio). Spanish and Bengali have no
+    /// recording, so they use the device voice.
     private func voiceForTranslation(language: AppLanguage) -> TranslationVoice {
         let chosen = settings.translationVoice
         if chosen != .device && chosen.language == language { return chosen }
+        // Hindi uses the Urdu recording (Shamshad Ali Khan): the chosen
+        // voice's .language is .urdu, so the check above misses Hindi —
+        // the switch below returns the same voice for it.
         switch language {
         case .urdu: return .urduShamshad
         case .english: return .englishIbrahimWalk
         case .korean: return .koreanQuranEnc
+        case .hindi: return .urduShamshad
+        case .spanish: return .device
+        case .bengali: return .device
         }
     }
 
@@ -743,6 +812,267 @@ final class AudioService: ObservableObject {
         ayahs = []
         timings = []
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+}
+
+
+// MARK: - Offline downloads (build 5)
+
+/// Per-surah download failure.
+enum DownloadError: Error, LocalizedError {
+    case notDownloadable
+    case httpStatus(Int)
+    case emptyFile
+
+    var errorDescription: String? {
+        switch self {
+        case .notDownloadable: return "This reciter cannot be downloaded"
+        case .httpStatus(let code): return "Download failed (HTTP \(code))"
+        case .emptyFile: return "Downloaded file was empty"
+        }
+    }
+}
+
+/// Offline downloads of a surah's recitation (build 5). One surah at a
+/// time, per reciter: switching reciter invalidates the other reciter's
+/// downloads (each reciter has its own folder and its own UserDefaults
+/// list). Per-ayah reciters (Shatri, Abdul Basit) download the 64kbps
+/// EveryAyah per-ayah MP3s — half the size of 128kbps (Surah 2 is about
+/// 54 MB instead of 108 MB; the whole Quran about 0.3–0.55 GB).
+/// Chapter-audio reciters (Afasy, Saud) download the single whole-surah
+/// file from quranicaudio, the same URL streaming already uses (Surah 2
+/// is about 115 MB for Afasy, 83 MB for Saud). Verse timings for chapter
+/// reciters are cached on first fetch, so a downloaded surah plays fully
+/// offline. Files live in Application Support, never Caches, so iOS
+/// cannot purge them silently; the user clears them from inside the app
+/// (delete per surah, clear-all in Settings). AudioService prefers a
+/// downloaded file when it is present and streams otherwise.
+@MainActor
+final class DownloadStore: ObservableObject {
+    static let shared = DownloadStore()
+
+    private let defaults = UserDefaults.standard
+    private let session = URLSession.shared
+
+    /// The reciter the Settings UI is currently showing downloads for.
+    private var currentReciter: QuranReciter { AppSettings.shared.quranReciter }
+
+    /// Surahs downloaded for the current reciter (the Settings UI list).
+    var downloadedSurahs: [Int] {
+        downloadedList(for: currentReciter)
+    }
+
+    /// Storage used by ALL downloads, every reciter, in megabytes.
+    var totalSizeMB: Double {
+        let base = downloadsDirectory
+        guard let enumerator = FileManager.default.enumerator(
+            at: base, includingPropertiesForKeys: [.fileSizeKey], options: []) else { return 0 }
+        var total: Int64 = 0
+        for case let url as URL in enumerator {
+            if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                total += Int64(size)
+            }
+        }
+        return Double(total) / 1_000_000
+    }
+
+    func isDownloaded(surah: Int, reciter: QuranReciter) -> Bool {
+        guard downloadedList(for: reciter).contains(surah) else { return false }
+        if reciter.isChapterAudio {
+            return FileManager.default.fileExists(atPath: chapterFile(surah: surah, reciter: reciter).path)
+        }
+        let dir = surahDirectory(surah: surah, reciter: reciter)
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return false }
+        return files.contains { $0.pathExtension.lowercased() == "mp3" }
+    }
+
+    /// Download one surah's per-ayah MP3s at 64kbps for the given reciter.
+    /// Already-downloaded surahs are a no-op. A failure midway removes
+    /// the surah folder, so a retry starts clean and isDownloaded never
+    /// reports a half-downloaded surah.
+    func downloadSurah(_ surah: Int, reciter: QuranReciter) async throws {
+        let surahNumber = min(max(surah, 1), 114)
+        if reciter.isChapterAudio {
+            try await downloadChapterSurah(surahNumber, reciter: reciter)
+            return
+        }
+        guard let folder64 = Self.downloadFolder(for: reciter) else { throw DownloadError.notDownloadable }
+        guard let ayahCount = SurahCatalog.surah(number: surahNumber)?.ayahCount else { throw DownloadError.notDownloadable }
+        if isDownloaded(surah: surahNumber, reciter: reciter) { return }
+        let dir = surahDirectory(surah: surahNumber, reciter: reciter)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            for ayah in 1...ayahCount {
+                try Task.checkCancellation()
+                let name = String(format: "%03d%03d", surahNumber, ayah)
+                guard let url = URL(string: "https://everyayah.com/data/\(folder64)/\(name).mp3") else {
+                    throw DownloadError.notDownloadable
+                }
+                let (data, response) = try await session.data(from: url)
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                    throw DownloadError.httpStatus((response as? HTTPURLResponse)?.statusCode ?? 0)
+                }
+                guard !data.isEmpty else { throw DownloadError.emptyFile }
+                try data.write(to: dir.appendingPathComponent("\(name).mp3"))
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw error
+        }
+        recordDownloaded(surah: surahNumber, reciter: reciter)
+    }
+
+    /// Download one whole-surah file for a chapter-audio reciter (Afasy,
+    /// Saud) from quranicaudio — the same URL streaming already uses,
+    /// verified live 2026-12-05. A download task writes straight to disk
+    /// (a 2-hour surah is ~115 MB — far too big to hold in memory), and a
+    /// failure midway removes the partial file, so a retry starts clean.
+    private func downloadChapterSurah(_ surah: Int, reciter: QuranReciter) async throws {
+        if isDownloaded(surah: surah, reciter: reciter) { return }
+        guard let url = reciter.chapterAudioURL(surahNumber: surah) else { throw DownloadError.notDownloadable }
+        let file = chapterFile(surah: surah, reciter: reciter)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        do {
+            let (tempURL, response) = try await session.download(from: url)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                try? FileManager.default.removeItem(at: tempURL)
+                throw DownloadError.httpStatus((response as? HTTPURLResponse)?.statusCode ?? 0)
+            }
+            let size = (try? FileManager.default.attributesOfItem(atPath: tempURL.path)[.size] as? Int64) ?? 0
+            guard size > 0 else {
+                try? FileManager.default.removeItem(at: tempURL)
+                throw DownloadError.emptyFile
+            }
+            try? FileManager.default.removeItem(at: file)
+            try FileManager.default.moveItem(at: tempURL, to: file)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+        recordDownloaded(surah: surah, reciter: reciter)
+    }
+
+    private func recordDownloaded(surah: Int, reciter: QuranReciter) {
+        var list = downloadedList(for: reciter)
+        if !list.contains(surah) {
+            list.append(surah)
+            list.sort()
+            defaults.set(list, forKey: listKey(for: reciter))
+        }
+        objectWillChange.send()
+    }
+
+    /// Delete one surah's download for the current reciter.
+    func deleteDownload(surah: Int) {
+        let surahNumber = min(max(surah, 1), 114)
+        let reciter = currentReciter
+        if reciter.isChapterAudio {
+            try? FileManager.default.removeItem(at: chapterFile(surah: surahNumber, reciter: reciter))
+            try? FileManager.default.removeItem(at: timingsFile(surah: surahNumber, reciter: reciter))
+        } else {
+            try? FileManager.default.removeItem(at: surahDirectory(surah: surahNumber, reciter: reciter))
+        }
+        var list = downloadedList(for: reciter)
+        list.removeAll { $0 == surahNumber }
+        defaults.set(list, forKey: listKey(for: reciter))
+        objectWillChange.send()
+    }
+
+    /// Delete every download, every reciter, and clear the stored lists.
+    func deleteAll() {
+        try? FileManager.default.removeItem(at: downloadsDirectory)
+        for reciter in QuranReciter.allCases {
+            defaults.removeObject(forKey: listKey(for: reciter))
+        }
+        objectWillChange.send()
+    }
+
+    /// Local file for one ayah when the surah is downloaded for this
+    /// reciter, else nil. File-private: the Settings UI contract is the
+    /// six members above; this is AudioService's own playback hook.
+    fileprivate func localFileURL(surah: Int, ayah: Int, reciter: QuranReciter) -> URL? {
+        let file = surahDirectory(surah: surah, reciter: reciter)
+            .appendingPathComponent(String(format: "%03d%03d", surah, ayah) + ".mp3")
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
+    /// Local whole-surah file for a chapter-audio reciter when downloaded,
+    /// else nil. File-private, like localFileURL.
+    fileprivate func localChapterFileURL(surah: Int, reciter: QuranReciter) -> URL? {
+        guard reciter.isChapterAudio else { return nil }
+        let file = chapterFile(surah: surah, reciter: reciter)
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
+    /// Cached verse timings for a chapter-audio reciter (Quran.com
+    /// timings, saved as JSON on first fetch). A few KB per surah; kept
+    /// in the reciter's folder so deleteAll clears them too. File-private.
+    fileprivate func cachedTimings(surah: Int, reciter: QuranReciter) -> [VerseTiming]? {
+        let file = timingsFile(surah: surah, reciter: reciter)
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode([VerseTiming].self, from: data)
+    }
+
+    fileprivate func saveTimings(_ timings: [VerseTiming], surah: Int, reciter: QuranReciter) {
+        let file = timingsFile(surah: surah, reciter: reciter)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(timings) {
+            try? data.write(to: file)
+        }
+    }
+
+    // MARK: - Private helpers
+
+    /// 64kbps EveryAyah folder for a reciter, derived from its streaming
+    /// folder (Abu_Bakr_Ash-Shaatree_128kbps -> Abu_Bakr_Ash-Shaatree_64kbps).
+    /// Nil for reciters with no per-ayah EveryAyah folder (Afasy, Saud —
+    /// their audio is one whole-surah file from quranicaudio; they
+    /// download through downloadChapterSurah instead).
+    private static func downloadFolder(for reciter: QuranReciter) -> String? {
+        guard let folder = reciter.everyAyahFolder else { return nil }
+        let parts = folder.split(separator: "_")
+        guard let last = parts.last, last.hasSuffix("kbps") else { return nil }
+        return parts.dropLast().joined(separator: "_") + "_64kbps"
+    }
+
+    /// Application Support/Downloads — never Caches, so iOS cannot purge
+    /// downloads silently.
+    private var downloadsDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("Downloads", isDirectory: true)
+    }
+
+    private func surahDirectory(surah: Int, reciter: QuranReciter) -> URL {
+        downloadsDirectory
+            .appendingPathComponent(reciter.rawValue, isDirectory: true)
+            .appendingPathComponent(String(format: "%03d", surah), isDirectory: true)
+    }
+
+    /// Whole-surah file for a chapter-audio reciter:
+    /// Downloads/<RECITER>/<NNN>.mp3 — a file, not a folder (per-ayah
+    /// downloads use Downloads/<RECITER>/<NNN>/<ayah>.mp3 instead, so
+    /// the two never collide).
+    private func chapterFile(surah: Int, reciter: QuranReciter) -> URL {
+        downloadsDirectory
+            .appendingPathComponent(reciter.rawValue, isDirectory: true)
+            .appendingPathComponent(String(format: "%03d", surah) + ".mp3")
+    }
+
+    /// Cached timings for a chapter-audio reciter:
+    /// Downloads/<RECITER>/<NNN>-timings.json.
+    private func timingsFile(surah: Int, reciter: QuranReciter) -> URL {
+        downloadsDirectory
+            .appendingPathComponent(reciter.rawValue, isDirectory: true)
+            .appendingPathComponent(String(format: "%03d", surah) + "-timings.json")
+    }
+
+    private func listKey(for reciter: QuranReciter) -> String {
+        "downloaded_surahs_\(reciter.rawValue)"
+    }
+
+    private func downloadedList(for reciter: QuranReciter) -> [Int] {
+        (defaults.array(forKey: listKey(for: reciter)) as? [Int]) ?? []
     }
 }
 
