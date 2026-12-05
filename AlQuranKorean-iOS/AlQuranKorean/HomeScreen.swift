@@ -271,7 +271,7 @@ struct SurahRow: View {
             .layoutPriority(1)
             Spacer(minLength: 8)
             Text(surah.arabicName)
-                .font(.system(size: 20))
+                .font(.custom("Amiri", size: 20))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .environment(\.layoutDirection, .rightToLeft)
