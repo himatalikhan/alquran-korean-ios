@@ -23,13 +23,20 @@ struct TajweedText: View {
                 .font(.system(size: fontSize))
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .environment(\.layoutDirection, .rightToLeft)
+                // NOTE: do NOT use .rightToLeft here. "trailing" follows the
+                // layout direction, so in an RTL environment it means LEFT
+                // — that is why the Arabic showed left-aligned. Forcing LTR
+                // pins trailing to the right edge; the Arabic glyphs still
+                // render right-to-left (Unicode bidi), only the alignment
+                // is affected.
+                .environment(\.layoutDirection, .leftToRight)
         } else {
             Text(text)
                 .font(.system(size: fontSize))
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .environment(\.layoutDirection, .rightToLeft)
+                // Same as above: LTR pins trailing to the right edge.
+                .environment(\.layoutDirection, .leftToRight)
         }
     }
 

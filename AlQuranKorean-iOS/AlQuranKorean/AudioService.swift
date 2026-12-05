@@ -288,11 +288,17 @@ final class AudioService: ObservableObject {
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(max(0.5, min(2.0, playbackSpeed)))
         // Safety timeout: if the device voice never finishes (no voice
         // installed, audio route gone), stop waiting instead of stalling
-        // playback on this ayah forever. ~10 chars/second is slow speech.
+        // playback on this ayah forever. This must be far longer than real
+        // speech: the device voice reads Korean at roughly 5–6 chars/sec,
+        // and a slower playback speed stretches it further — a 171-char
+        // ayah like 2:25 takes ~31s at normal speed. The old ~10 chars/sec
+        // estimate cut long ayahs off mid-way (2:20, 2:25). 4 chars/sec
+        // plus the real playback speed leaves a wide margin; the timeout
+        // only ever fires when speech is genuinely stuck.
         // The timeout is a plain Task (it inherits the MainActor, so it may
         // touch the synthesizer); stopping the speech fires the delegate's
         // didCancel, which resumes the continuation below.
-        let timeoutSeconds = max(15.0, Double(text.count) / 10.0)
+        let timeoutSeconds = max(30.0, Double(text.count) / 4.0 / max(0.5, min(2.0, playbackSpeed)))
         let timeoutTask = Task {
             try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
             speechSynthesizer.stopSpeaking(at: .immediate)
