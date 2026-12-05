@@ -74,11 +74,7 @@ struct ReaderScreen: View {
                                     onPlayFromHere: { Task { await startPlayback(from: ayah.ayahNumber) } },
                                     onShare: { shareAyah = ayah },
                                     onTafsir: settings.language == .korean ? nil : { tafsirAyah = ayah },
-                                    onWordTap: wordByWordAvailable ? { wordByWordAyah = ayah } : nil,
-                                    onFullScreenTap: {
-                                        if settings.hidePlayerBar { settings.hidePlayerBar = false; showPlayerBar() }
-                                        else { isFullScreen.toggle(); restartBarTimer() }
-                                    }
+                                    onWordTap: wordByWordAvailable ? { wordByWordAyah = ayah } : nil
                                 )
                                 .id(ayah.ayahNumber)
                                 .padding(.horizontal)
@@ -115,7 +111,10 @@ struct ReaderScreen: View {
         .navigationTitle(surah.localizedTitle(language: settings.language))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(isFullScreen ? .hidden : .visible, for: .navigationBar)
-        .toolbar(isFullScreen ? .hidden : .visible, for: .tabBar)
+        // Build 5 fix 5: the tab bar stays visible even in fullscreen.
+        // Hiding it from this pushed view knocked the reader back to
+        // its loading screen on the testers' iPhones (the tap-to-
+        // fullscreen bug); the nav-bar hide is the safe, standard one.
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { isFullScreen.toggle() } label: {
@@ -326,8 +325,15 @@ struct ReaderScreen: View {
     }
 
     private func load() async {
-        isLoading = true
-        loadError = nil
+        // Build 5 fix 5: only blank the screen on the FIRST load. A
+        // later re-run (e.g. the language task firing again) used to
+        // show the loading spinner and drop the reader back at ayah 1.
+        // Now a re-fetch keeps the loaded ayahs on screen and only
+        // swaps in the new ones when they arrive; an error on a
+        // re-fetch keeps the old text instead of the error screen.
+        let firstLoad = ayahs.isEmpty
+        if firstLoad { isLoading = true }
+        if firstLoad { loadError = nil }
         // A language switch refetches everything, so stale per-surah
         // data (transliteration, word meanings) must not survive it.
         transliteration = [:]
@@ -341,9 +347,9 @@ struct ReaderScreen: View {
             await loadTransliterationIfNeeded()
             await loadWordByWordIfNeeded()
         } catch {
-            loadError = error.localizedDescription
+            if firstLoad { loadError = error.localizedDescription }
         }
-        isLoading = false
+        if firstLoad { isLoading = false }
     }
 
     /// Word-by-word is offered only where Quran.com has native word
@@ -774,7 +780,6 @@ struct AyahCard: View {
     var onTafsir: (() -> Void)? = nil
     /// Build 5 — nil for Korean/Spanish (no native word source); otherwise opens word-by-word.
     var onWordTap: (() -> Void)? = nil
-    var onFullScreenTap: (() -> Void)? = nil
 
     @EnvironmentObject private var settings: AppSettings
 
@@ -813,8 +818,8 @@ struct AyahCard: View {
                     .accessibilityLabel(settings.language.creditTafsir)
                 }
             }
-            // Arabic (Uthmani). Amiri-style: use the system serif fallback on iOS;
-            // bundle Amiri.ttf in Assets if a closer match is wanted (see README).
+            // Arabic (Uthmani) in Amiri (bundled in build 6, registered in
+            // Info.plist UIAppFonts); TajweedText handles the font itself.
             if settings.displayMode != .translationOnly {
                 TajweedText(
                     text: ayah.arabicUthmani,
@@ -822,7 +827,13 @@ struct AyahCard: View {
                     enabled: settings.showTajweedColors
                 )
                 .onTapGesture {
-                    if let onWordTap { onWordTap() } else { onFullScreenTap?() }
+                    // Build 5 fix 5: a tap with no word-by-word used to
+                    // toggle fullscreen, and that switch hid the tab bar
+                    // and knocked the reader back to its loading screen
+                    // (testers saw the surah blank and restart at ayah 1).
+                    // Now it does nothing; fullscreen stays on the
+                    // toolbar button.
+                    if let onWordTap { onWordTap() }
                 }
             }
             // Translation (selected language only, build 5) + transliteration.
@@ -834,7 +845,6 @@ struct AyahCard: View {
                         .multilineTextAlignment(translationAlignment)
                         .frame(maxWidth: .infinity, alignment: translationFrameAlignment)
                         .foregroundStyle(.primary)
-                        .onTapGesture { onFullScreenTap?() }
                 }
                 if settings.showTransliteration, !transliteration.isEmpty {
                     Text(transliteration)

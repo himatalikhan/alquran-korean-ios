@@ -21,7 +21,7 @@ struct AyahShareCardView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color(red: 0.80, green: 0.65, blue: 0.25))
             Text(ayah.arabicUthmani)
-                .font(.system(size: arabicFontSize))
+                .font(.custom("Amiri", size: arabicFontSize))
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             let translation = ayah.translation(for: language)

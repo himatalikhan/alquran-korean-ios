@@ -98,11 +98,11 @@ struct MushafView: View {
         return VStack(spacing: 8) {
             if isFirstPage {
                 Text(surah.arabicName)
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.custom("Amiri", size: 28))
                     .environment(\.layoutDirection, .rightToLeft)
                 if showBismillah {
                     Text("بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ")
-                        .font(.system(size: 22))
+                        .font(.custom("Amiri", size: 22))
                         .environment(\.layoutDirection, .rightToLeft)
                 }
             }
@@ -162,7 +162,9 @@ struct MushafView: View {
         paragraph.alignment = .justified
         paragraph.lineSpacing = 8
         mutable.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: mutable.length))
-        mutable.addAttribute(.font, value: UIFont.systemFont(ofSize: effectiveFontSize), range: NSRange(location: 0, length: mutable.length))
+        // Build 6 — Amiri (bundled); fall back to the system font if it
+        // ever fails to load, so the page never blanks.
+        mutable.addAttribute(.font, value: UIFont(name: "Amiri", size: effectiveFontSize) ?? UIFont.systemFont(ofSize: effectiveFontSize), range: NSRange(location: 0, length: mutable.length))
         return AttributedString(mutable)
     }
 
@@ -175,7 +177,10 @@ struct MushafView: View {
         let rawLineHeight = fontSize * 1.82
         let lineHeight = min(rawLineHeight, availableHeight / 15)
         let scale = max(0.68, lineHeight / rawLineHeight)
-        let effectiveFont = UIFont.systemFont(ofSize: fontSize * scale)
+        // Build 6 — measure with Amiri, the same font the page renders
+        // with (pageAttributedText): a different measuring font would
+        // split the pages at the wrong places.
+        let effectiveFont = UIFont(name: "Amiri", size: fontSize * scale) ?? UIFont.systemFont(ofSize: fontSize * scale)
         effectiveFontSize = fontSize * scale
         let text = continuousText
         let mutable = NSMutableAttributedString(attributedString: text)

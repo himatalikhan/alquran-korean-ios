@@ -20,7 +20,10 @@ struct TajweedText: View {
     var body: some View {
         if enabled {
             Text(attributed)
-                .font(.system(size: fontSize))
+                // Build 6 — Amiri (bundled, registered in Info.plist
+                // UIAppFonts). SwiftUI falls back to the system font if
+                // the named font is missing, so this never blanks.
+                .font(.custom("Amiri", size: fontSize))
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 // NOTE: do NOT use .rightToLeft here. "trailing" follows the
@@ -32,7 +35,7 @@ struct TajweedText: View {
                 .environment(\.layoutDirection, .leftToRight)
         } else {
             Text(text)
-                .font(.system(size: fontSize))
+                .font(.custom("Amiri", size: fontSize))
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 // Same as above: LTR pins trailing to the right edge.

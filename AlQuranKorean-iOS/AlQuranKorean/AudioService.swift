@@ -148,8 +148,102 @@ final class AudioService: ObservableObject {
             isLoading = false
             return
         }
+        // Build 6 — recitation intro: isti'adha + basmala in the
+        // reciter's own voice before the requested ayah (also when
+        // starting mid-surah). Full-surah and chapter-audio paths
+        // returned above and never reach here. If playback was stopped
+        // during the intro, do not start the ayah.
+        let generation = playbackGeneration
+        await playRecitationIntro(surah: surah, generation: generation)
+        guard generation == playbackGeneration else { return }
         await playAyah(surah: surah, ayah: startAyah)
         isLoading = false
+    }
+
+    /// Build 6 — recitation intro (user request 2026-12-05): before Arabic
+    /// recitation starts — from the surah start or from an ayah in the
+    /// middle — play أعوذ بالله من الشيطان الرجيم then بسم الله الرحمن
+    /// الرحيم in the reciter's own voice, then the requested ayah.
+    /// - Surah 1: isti'adha only (the basmala IS ayah 1, must not repeat).
+    /// - Surah 9: isti'adha only (no basmala in this surah).
+    /// - Full-surah streaming and chapter-audio reciters never reach here
+    ///   (they returned early in playVerseSync — their recordings already
+    ///   include the basmala).
+    /// - Isti'adha comes from a bundled istiaadha.mp3 (recorded by the
+    ///   user); when the file is absent the basmala plays on its own. A
+    ///   missing or failed clip never blocks the ayah.
+    private func playRecitationIntro(surah: Int, generation: Int) async {
+        guard generation == playbackGeneration else { return }
+        // Isti'adha — skipped silently while the recording is not bundled yet.
+        if let istiaadhaURL = Bundle.main.url(forResource: "istiaadha", withExtension: "mp3") {
+            await playIntroClip(url: istiaadhaURL, generation: generation)
+            guard generation == playbackGeneration else { return }
+        }
+        // Basmala — Surah 1 and Surah 9 have none here (see above).
+        guard surah != 1, surah != 9 else { return }
+        guard let basmalaURL = basmalaURL() else { return }
+        await playIntroClip(url: basmalaURL, generation: generation)
+    }
+
+    /// The basmala in the current reciter's own voice: surah 1, ayah 1 of
+    /// the per-ayah audio, resolved exactly like playAyah (downloaded file
+    /// first, then the reciter's EveryAyah folder, then the Shatri fallback).
+    private func basmalaURL() -> URL? {
+        if let local = DownloadStore.shared.localFileURL(surah: 1, ayah: 1, reciter: settings.quranReciter) {
+            return local
+        }
+        switch mode {
+        case .bilingualVerseSync, .arabicVerseSync, .koreanVerseSync:
+            if let folder = settings.quranReciter.everyAyahFolder {
+                return URL(string: "https://everyayah.com/data/\(folder)/\(String(format: "%03d%03d", 1, 1)).mp3")
+            }
+            return QuranApiService.buildShatriEveryAyahURL(surahNumber: 1, ayahNumber: 1)
+        default:
+            return QuranApiService.buildShatriEveryAyahURL(surahNumber: 1, ayahNumber: 1)
+        }
+    }
+
+    /// Play one intro clip (isti'adha or basmala) and wait for it to end.
+    /// Deliberately NOT like playAyah: it sets no currentAyah (the reader
+    /// must not highlight or scroll to the wrong ayah), installs no
+    /// end-of-item advance observer and no status observation (a failed
+    /// intro clip is skipped silently, never an error), and never touches
+    /// now-playing info. The wait is a poll loop, not a continuation, so a
+    /// stop during the intro can never resume a dead continuation: stop()
+    /// bumps playbackGeneration and the loop bails at the next check. A
+    /// clip that never becomes ready (no network, bad URL) is skipped
+    /// after ~10 s, and a loaded clip whose length stays unknown is
+    /// skipped after ~60 s of playing, so the ayah is never stalled. A
+    /// paused player does not count toward the cap — pausing during the
+    /// intro waits for resume, as the user expects.
+    private func playIntroClip(url: URL, generation: Int) async {
+        guard generation == playbackGeneration else { return }
+        let item = AVPlayerItem(url: url)
+        player = AVPlayer(playerItem: item)
+        player?.defaultRate = Float(playbackSpeed)
+        player?.play()
+        player?.rate = Float(playbackSpeed)
+        isPlaying = true
+        var waitedForReady: TimeInterval = 0
+        var waitedPlaying: TimeInterval = 0
+        while generation == playbackGeneration, !Task.isCancelled {
+            if item.status == .failed { return }
+            if item.status == .readyToPlay {
+                let duration = item.duration.seconds
+                if duration.isFinite, duration > 0,
+                   item.currentTime().seconds >= duration - 0.15 {
+                    return
+                }
+                if player?.timeControlStatus == .playing {
+                    waitedPlaying += 0.2
+                    if waitedPlaying > 60 { return }
+                }
+            } else {
+                waitedForReady += 0.2
+                if waitedForReady > 10 { return }
+            }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
     }
 
     /// Verse-sync for reciters whose audio is one MP3 per surah (Afasy, Saud

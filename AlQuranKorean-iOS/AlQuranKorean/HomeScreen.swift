@@ -85,24 +85,29 @@ struct HomeScreen: View {
                     .font(.system(size: 22, weight: .bold))
                 Spacer()
                 Text("القرآن الكريم")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.custom("Amiri", size: 22))
             }
-            HStack(spacing: 8) {
-                ForEach(AppLanguage.allCases) { lang in
-                    Button {
-                        settings.language = lang
-                    } label: {
-                        Text(lang.nativeLabel)
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .background(settings.language == lang ? Color.orange : Color.secondary.opacity(0.15), in: Capsule())
-                            .foregroundStyle(settings.language == lang ? .white : .primary)
+            // Build 5 fix 5: the six pills in one HStack overflowed the
+            // screen and wrapped mid-word ("Es-pañ-ol"). A horizontal
+            // scroll row keeps every pill whole; the user swipes to
+            // reach the last languages.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Button {
+                            settings.language = lang
+                        } label: {
+                            Text(lang.nativeLabel)
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(settings.language == lang ? Color.orange : Color.secondary.opacity(0.15), in: Capsule())
+                                .foregroundStyle(settings.language == lang ? .white : .primary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(lang.nativeLabel)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(lang.nativeLabel)
                 }
-                Spacer()
             }
         }
         .padding(.horizontal)
@@ -352,7 +357,7 @@ struct BookmarksScreen: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(Color.emerald)
                                 Text(mark.arabicText)
-                                    .font(.system(size: 20))
+                                    .font(.custom("Amiri", size: 20))
                                     .environment(\.layoutDirection, .rightToLeft)
                                     .frame(maxWidth: .infinity, alignment: .trailing)
                             }
