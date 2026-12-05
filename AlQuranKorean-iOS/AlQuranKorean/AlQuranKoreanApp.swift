@@ -59,8 +59,13 @@ struct PlaySurahIntent: AppIntent {
     static var description = IntentDescription("Play a surah's recitation in Al-Quran Korean.")
     static var openAppWhenRun: Bool = true
 
+    // No default value here: in this SDK the @Parameter initializer
+    // does not take a wrappedValue, so `= "Al-Baqarah"` fails with
+    // "extra argument 'wrappedValue' in call" — and that broken wrapper
+    // is what made every `.$surah` key path fail in the earlier runs.
+    // Siri asks for the surah via requestValueDialog instead.
     @Parameter(title: "Surah", description: "Surah name or number, for example Al-Baqarah or 2", requestValueDialog: "Which surah should I play?")
-    var surah: String = "Al-Baqarah"
+    var surah: String
 
     static var parameterSummary: some ParameterSummary {
         // Plain string only — every form that names the surah parameter
