@@ -63,7 +63,9 @@ struct PlaySurahIntent: AppIntent {
     var surah: String = "Al-Baqarah"
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Play Surah \(\PlaySurahIntent.$surah)")
+        Summary("Play Surah") {
+            \.$surah
+        }
     }
 
     func perform() async throws -> some IntentResult {
