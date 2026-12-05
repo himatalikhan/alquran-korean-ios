@@ -134,6 +134,11 @@ final class AudioService: ObservableObject {
         self.ayahs = ayahs
         self.mode = mode
         self.currentSurah = surah
+        // Build 7 — anchor the reader to the tapped ayah from the first
+        // moment: currentAyah used to stay nil through the whole
+        // isti'adha/basmala intro, so nothing scrolled or highlighted
+        // the tapped ayah until the intro finished.
+        self.currentAyah = startAyah
         // A stretch loops back to where playback started (.fromHere) or
         // to the first ayah (.wholeSurah); .oneAyah counts per ayah.
         repeatLoopStart = (settings.repeatScope == .wholeSurah) ? 1 : startAyah
@@ -155,7 +160,16 @@ final class AudioService: ObservableObject {
         // during the intro, do not start the ayah.
         let generation = playbackGeneration
         await playRecitationIntro(surah: surah, generation: generation)
-        guard generation == playbackGeneration else { return }
+        // Build 7 — a stop during the intro used to return here with
+        // currentSurah set and no player, so the bar's play button called
+        // resume() (a no-op with player == nil) and playback looked dead
+        // for good. Clear the stranded state so the bar restarts cleanly.
+        guard generation == playbackGeneration else {
+            currentSurah = nil
+            currentAyah = nil
+            isLoading = false
+            return
+        }
         await playAyah(surah: surah, ayah: startAyah)
         isLoading = false
     }
@@ -303,6 +317,11 @@ final class AudioService: ObservableObject {
     private func playAyah(surah: Int, ayah: Int) async {
         removeNotificationObservers()
         currentAyah = ayah
+        // Build 7 — generation stamp for this ayah's observers. A stop
+        // and restart leaves already-dispatched end-of-item Tasks in
+        // flight; without this check they run against the NEW playback,
+        // wipe its observers and advance it to the wrong ayah.
+        let generation = playbackGeneration
         let url: URL?
         // Offline download (build 5): play the downloaded 64kbps file for
         // this ayah when the surah was downloaded for the current reciter;
@@ -348,8 +367,9 @@ final class AudioService: ObservableObject {
         isPlaying = true
         observeNotification(name: .AVPlayerItemFailedToPlayToEndTime, object: item) { [weak self] note in
             Task { @MainActor in
-                self?.isPlaying = false
-                self?.audioError = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription ?? "Audio failed to load"
+                guard let self, generation == self.playbackGeneration else { return }
+                self.isPlaying = false
+                self.audioError = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription ?? "Audio failed to load"
             }
         }
         updateNowPlaying(surah: SurahCatalog.surah(number: surah), ayah: ayah)
@@ -359,10 +379,10 @@ final class AudioService: ObservableObject {
         // there); the manual next button uses playNext() and always moves.
         observeNotification(name: .AVPlayerItemDidPlayToEndTime, object: item) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, generation == self.playbackGeneration else { return }
                 if self.mode == .bilingualVerseSync || self.mode == .koreanVerseSync {
                     // Play the translation voice for the same ayah, then move on.
-                    await self.playTranslationVoice(surah: surah, ayah: ayah)
+                    await self.playTranslationVoice(surah: surah, ayah: ayah, generation: generation)
                 } else {
                     self.advanceAfterAyah()
                 }
@@ -461,7 +481,11 @@ final class AudioService: ObservableObject {
         speechDelegate = nil
     }
 
-    private func playTranslationVoice(surah: Int, ayah: Int) async {
+    /// Build 7 — `generation` is the playbackGeneration captured by
+    /// playAyah for this ayah. A stop and restart during the (long)
+    /// translation voice must not let this stale voice advance the NEW
+    /// playback, so every advance below is gated on it.
+    private func playTranslationVoice(surah: Int, ayah: Int, generation: Int) async {
         removeNotificationObservers()
         let voice = settings.translationVoice
         // The language whose text is shown (and whose text TTS must read
@@ -472,7 +496,8 @@ final class AudioService: ObservableObject {
         // Device voice: read the translation aloud in the interface language.
         if voice == .device {
             await speakTranslation(surah: surah, ayah: ayah)
-            advanceAfterAyah(); return
+            if generation == playbackGeneration { advanceAfterAyah() }
+            return
         }
         // Korean QuranEnc audio does not exist (verified 404) — fall back
         // to the device voice in Korean instead of stalling.
@@ -480,13 +505,15 @@ final class AudioService: ObservableObject {
             await probeTranslationAudioIfNeeded()
             if translationAudioAvailable == false {
                 await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
-                advanceAfterAyah(); return
+                if generation == playbackGeneration { advanceAfterAyah() }
+                return
             }
         }
         guard let url = QuranApiService.buildTranslationVoiceURL(
             voice: voice, editionKey: settings.koreanEdition.apiKey, surahNumber: surah, ayahNumber: ayah) else {
             await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
-            advanceAfterAyah(); return
+            if generation == playbackGeneration { advanceAfterAyah() }
+            return
         }
         let item = AVPlayerItem(url: url)
         // A failed translation file falls back to the device voice in that
@@ -494,7 +521,7 @@ final class AudioService: ObservableObject {
         translationStatusObservation?.invalidate()
         translationStatusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
-                if observed.status == .failed, let self {
+                if observed.status == .failed, let self, generation == self.playbackGeneration {
                     await self.speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
                     self.advanceAfterAyah()
                 }
@@ -506,7 +533,10 @@ final class AudioService: ObservableObject {
         player?.rate = Float(playbackSpeed)
         isPlaying = true
         observeNotification(name: .AVPlayerItemDidPlayToEndTime, object: item) { [weak self] _ in
-            Task { @MainActor in self?.advanceAfterAyah() }
+            Task { @MainActor in
+                guard let self, generation == self.playbackGeneration else { return }
+                self.advanceAfterAyah()
+            }
         }
     }
 
@@ -763,10 +793,24 @@ final class AudioService: ObservableObject {
     }
 
     func resume() {
-        guard player != nil else { return }
+        // Build 7 — after a stop (or a stop during the intro) there is no
+        // player, and the old `guard player != nil else { return }` made
+        // the bar's play button silently do nothing. Restart from the
+        // last ayah when one is known; otherwise clear the stranded
+        // surah so the bar's next tap starts from ayah 1.
+        guard let player else {
+            if let surah = currentSurah, let ayah = currentAyah {
+                let ayahs = self.ayahs
+                let mode = self.mode
+                Task { await playVerseSync(surah: surah, ayahs: ayahs, startAyah: ayah, mode: mode) }
+            } else {
+                currentSurah = nil
+            }
+            return
+        }
         speechSynthesizer.continueSpeaking()
-        player?.play()
-        player?.rate = Float(playbackSpeed)
+        player.play()
+        player.rate = Float(playbackSpeed)
         isPlaying = true
         updateNowPlaying(surah: SurahCatalog.surah(number: currentSurah ?? 1), ayah: currentAyah)
     }

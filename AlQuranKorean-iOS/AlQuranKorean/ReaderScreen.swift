@@ -31,6 +31,11 @@ struct ReaderScreen: View {
     /// surah, fetched once per surah and refetched on language change.
     @State private var transliteration: [Int: String] = [:]
     @State private var wordByWord: [Int: [QuranApiService.WordMeaning]] = [:]
+    /// Build 7 — the delayed auto-scroll Task. The old fire-and-forget
+    /// 120 ms scrolls raced each other (and the user's drag) after a
+    /// stop/restart, which is what drew the ayah cards on top of each
+    /// other. Keeping the Task lets each new scroll cancel the last one.
+    @State private var scrollTask: Task<Void, Never>?
     /// Build 5 — sheets.
     @State private var tafsirAyah: AyahItem?
     @State private var wordByWordAyah: AyahItem?
@@ -42,7 +47,7 @@ struct ReaderScreen: View {
     @State private var showDownloadError = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        Group {
             if isLoading {
                 ProgressView("\(settings.language.loadingPrefix) \(surah.localizedTitle(language: settings.language))…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -54,15 +59,14 @@ struct ReaderScreen: View {
                         .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if settings.displayMode == .mushaf {
+                MushafView(surah: surah, ayahs: ayahs, isFullScreen: $isFullScreen) { ayah in
+                    Task { await startPlayback(from: ayah) }
+                }
             } else {
-                if settings.displayMode == .mushaf {
-                    MushafView(surah: surah, ayahs: ayahs, isFullScreen: $isFullScreen) { ayah in
-                        Task { await startPlayback(from: ayah) }
-                    }
-                } else {
-                    ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
                             ForEach(ayahs) { ayah in
                                 AyahCard(
                                     ayah: ayah,
@@ -89,8 +93,10 @@ struct ReaderScreen: View {
                         // First load: jump to the ayah playback starts from
                         // (e.g. Continue reading) instead of the top.
                         if startAyah > 1 {
-                            Task { @MainActor in
+                            scrollTask?.cancel()
+                            scrollTask = Task { @MainActor in
                                 try? await Task.sleep(nanoseconds: 120_000_000)
+                                guard !Task.isCancelled else { return }
                                 withAnimation { proxy.scrollTo(startAyah, anchor: .top) }
                             }
                         }
@@ -98,14 +104,23 @@ struct ReaderScreen: View {
                     .onChange(of: audio.currentAyah) { _, newValue in
                         guard settings.autoScrollOnAudioSync, let newValue else { return }
                         highlightedAyah = newValue
-                        Task { @MainActor in
+                        scrollTask?.cancel()
+                        scrollTask = Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 120_000_000)
+                            guard !Task.isCancelled else { return }
                             withAnimation { proxy.scrollTo(newValue, anchor: .center) }
                         }
                     }
                 }
-                }
-                if isPlayerBarVisible { playbackBar }
+            }
+        }
+        // Build 7 — the player bar used to sit inside the VStack, so every
+        // show/auto-hide flipped the VStack's child count and SwiftUI
+        // rebuilt the ScrollView back at ayah 1. safeAreaInset keeps the
+        // ScrollView's identity intact no matter what the bar does.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !isLoading && loadError == nil && isPlayerBarVisible {
+                playbackBar
             }
         }
         .navigationTitle(surah.localizedTitle(language: settings.language))
@@ -297,14 +312,10 @@ struct ReaderScreen: View {
         .onChange(of: settings.showTransliteration) { _, on in
             if on { Task { await loadTransliterationIfNeeded() } }
         }
-        // Tap anywhere reveals the bar while it is auto-hidden. The
-        // high-priority gesture swallows that tap, so revealing the bar
-        // never also turns a page, toggles full-screen, or presses a
-        // button underneath. It is only attached while the bar is hidden.
-        .modifier(BarRevealTap(
-            isActive: barAutoHidden && !settings.hidePlayerBar && !isFullScreen,
-            onReveal: { showPlayerBar() }
-        ))
+        // Build 7 — BarRevealTap removed: its high-priority gesture
+        // swallowed the FIRST tap after the bar auto-hid, so tapping an
+        // ayah's play button only revealed the bar instead of playing.
+        // The music.note toolbar button brings the bar back instead.
     }
 
     /// The player bar, honouring the Settings toggle, full-screen mode,
@@ -496,9 +507,12 @@ struct ReaderScreen: View {
     }
 
     private func startPlayback(from ayah: Int) async {
+        // Build 7 — highlight the tapped ayah BEFORE the intro plays, so
+        // the reader is anchored to it from the first moment, not only
+        // after the basmala finishes.
+        highlightedAyah = ayah
         showPlayerBar()
         await audio.playVerseSync(surah: surah.number, ayahs: ayahs, startAyah: ayah, mode: settings.recitationMode)
-        highlightedAyah = ayah
     }
 
     private var playbackBar: some View {
@@ -640,27 +654,6 @@ struct ReaderScreen: View {
                 .foregroundStyle(isActive ? .white : .primary)
             }
             .accessibilityLabel("\(language.nativeLabel) \(settings.language.translationAudioLabel)")
-        }
-    }
-}
-
-// MARK: - Tap to reveal the auto-hidden player bar
-
-/// While the player bar is auto-hidden, a high-priority tap gesture over
-/// the reader swallows the tap that reveals the bar — so that tap never
-/// also turns a Mushaf page, toggles full-screen, or presses a button
-/// underneath. Only attached while the bar is hidden.
-private struct BarRevealTap: ViewModifier {
-    let isActive: Bool
-    let onReveal: () -> Void
-
-    func body(content: Content) -> some View {
-        if isActive {
-            content.highPriorityGesture(
-                TapGesture().onEnded { onReveal() }
-            )
-        } else {
-            content
         }
     }
 }
