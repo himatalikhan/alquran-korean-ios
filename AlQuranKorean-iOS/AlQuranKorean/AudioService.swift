@@ -25,6 +25,11 @@ final class AudioService: ObservableObject {
     /// player-bar translation buttons, build 2); nil for all other
     /// playback, so the UI can show which translation is playing.
     @Published private(set) var playingTranslationLanguage: AppLanguage?
+    /// True while the Korean translation phase of the Shatri + Korean mode
+    /// is playing (Shatri's Arabic ayah finished, R2 Korean ayah audio
+    /// playing). currentAyah stays on the ayah through both phases, so
+    /// the highlight and auto-scroll do not move between them.
+    @Published private(set) var isPlayingKoreanTranslation = false
     private var playbackGeneration = 0
     /// Hifz repeat session state (settings live in AppSettings).
     /// repeatAyahPlays = times the current ayah has finished in .oneAyah
@@ -119,7 +124,14 @@ final class AudioService: ObservableObject {
         var info: [String: Any] = [:]
         if let surah {
             info[MPMediaItemPropertyTitle] = surah.localizedTitle(language: settings.language)
-            info[MPMediaItemPropertyArtist] = mode.reciterLabel
+            if mode == .shatriKoreanVerseSync {
+                // Paired mode pairs the Korean audio with the reciter
+                // chosen in Settings (default Shatri), so Now Playing
+                // names that reciter.
+                info[MPMediaItemPropertyArtist] = "\(settings.quranReciter.title) + Korean"
+            } else {
+                info[MPMediaItemPropertyArtist] = mode.reciterLabel
+            }
             info[MPMediaItemPropertyAlbumTitle] = "Al-Quran Korean"
         }
         if let ayah { info[MPMediaItemPropertyAlbumTrackNumber] = ayah }
@@ -131,6 +143,9 @@ final class AudioService: ObservableObject {
 
     func playVerseSync(surah: Int, ayahs: [AyahItem], startAyah: Int, mode: RecitationMode) async {
         stop()
+        // Build 8 — keep the screen on while playback is active when the
+        // user asked for it in Settings; stop() below turns it off again.
+        UIApplication.shared.isIdleTimerDisabled = settings.keepScreenOn
         self.ayahs = ayahs
         self.mode = mode
         self.currentSurah = surah
@@ -148,7 +163,7 @@ final class AudioService: ObservableObject {
             await playFullSurah(surah: surah, startAyah: startAyah)
             return
         }
-        if settings.quranReciter.isChapterAudio && (mode == .bilingualVerseSync || mode == .arabicVerseSync || mode == .koreanVerseSync) {
+        if settings.quranReciter.isChapterAudio && (mode == .bilingualVerseSync || mode == .arabicVerseSync || mode == .koreanVerseSync || mode == .shatriKoreanVerseSync) {
             await playChapterSync(surah: surah, startAyah: startAyah)
             isLoading = false
             return
@@ -183,13 +198,17 @@ final class AudioService: ObservableObject {
     /// - Full-surah streaming and chapter-audio reciters never reach here
     ///   (they returned early in playVerseSync — their recordings already
     ///   include the basmala).
-    /// - Isti'adha comes from a bundled istiaadha.mp3 (recorded by the
-    ///   user); when the file is absent the basmala plays on its own. A
-    ///   missing or failed clip never blocks the ayah.
+    /// - Isti'adha comes from EveryAyah (audhubillah.mp3) in the
+    ///   reciter's own voice where one exists — Shatri and Saud host
+    ///   one; Basit and Afasy do not (verified 404), so they fall back
+    ///   to Shatri's clip. A missing or failed clip is skipped silently
+    ///   by playIntroClip and never blocks the ayah. The old bundled
+    ///   istiaadha.mp3 fallback is gone: the user never recorded it, and
+    ///   the remote clip is verified live.
     private func playRecitationIntro(surah: Int, generation: Int) async {
         guard generation == playbackGeneration else { return }
-        // Isti'adha — skipped silently while the recording is not bundled yet.
-        if let istiaadhaURL = Bundle.main.url(forResource: "istiaadha", withExtension: "mp3") {
+        // Isti'adha — EveryAyah, in the reciter's own voice (build 8).
+        if let istiaadhaURL = istiaadhaURL() {
             await playIntroClip(url: istiaadhaURL, generation: generation)
             guard generation == playbackGeneration else { return }
         }
@@ -197,6 +216,28 @@ final class AudioService: ObservableObject {
         guard surah != 1, surah != 9 else { return }
         guard let basmalaURL = basmalaURL() else { return }
         await playIntroClip(url: basmalaURL, generation: generation)
+    }
+
+    /// The isti'adha (audhubillah.mp3) in the reciter's own voice, from
+    /// EveryAyah (build 8). The paired mode uses the reciter chosen in
+    /// Settings (default Shatri), so there is no mode special-case here:
+    /// the switch below already resolves it. Basit and Afasy host no
+    /// audhubillah.mp3 in their EveryAyah folders (verified 404), so
+    /// they fall back to Shatri's clip rather than silence. NOTE:
+    /// chapter-audio reciters (Saud, Afasy) never reach the intro in
+    /// the current flows — playVerseSync routes them to
+    /// playChapterSync — so the Saud branch below only takes effect if
+    /// a future path routes Saud through the intro.
+    private func istiaadhaURL() -> URL? {
+        let shatriURL = URL(string: "https://everyayah.com/data/Abu_Bakr_Ash-Shaatree_128kbps/audhubillah.mp3")
+        switch settings.quranReciter {
+        case .shatri:
+            return shatriURL
+        case .saud:
+            return URL(string: "https://everyayah.com/data/Saood_ash-Shuraym_64kbps/audhubillah.mp3")
+        case .abdulBasit, .afasy:
+            return shatriURL
+        }
     }
 
     /// The basmala in the current reciter's own voice: surah 1, ayah 1 of
@@ -207,7 +248,10 @@ final class AudioService: ObservableObject {
             return local
         }
         switch mode {
-        case .bilingualVerseSync, .arabicVerseSync, .koreanVerseSync:
+        case .bilingualVerseSync, .arabicVerseSync, .koreanVerseSync, .shatriKoreanVerseSync:
+            // The paired mode uses the reciter chosen in Settings
+            // (default Shatri), so the basmala is that reciter's
+            // Al-Fatihah ayah 1.
             if let folder = settings.quranReciter.everyAyahFolder {
                 return URL(string: "https://everyayah.com/data/\(folder)/\(String(format: "%03d%03d", 1, 1)).mp3")
             }
@@ -305,6 +349,12 @@ final class AudioService: ObservableObject {
             if mode == .bilingualVerseSync {
                 await playTranslationVoiceSeparate(surah: surah, ayah: ayah)
                 guard generation == playbackGeneration else { return }
+            } else if mode == .shatriKoreanVerseSync {
+                // Paired mode with a chapter-audio reciter (Afasy/Saud):
+                // after the Arabic span, play the Korean ayah audio on
+                // its own player — the chapter player must keep playing.
+                await playKoreanAyahAudioSeparate(surah: surah, ayah: ayah)
+                guard generation == playbackGeneration else { return }
             }
             // Hifz repeat: same ayah again, or loop the stretch back.
             if shouldReplayCurrentAyah() { continue }
@@ -317,21 +367,30 @@ final class AudioService: ObservableObject {
     private func playAyah(surah: Int, ayah: Int) async {
         removeNotificationObservers()
         currentAyah = ayah
+        // A new ayah starts with its Arabic phase (also when Next/Previous
+        // is tapped during the Korean phase): the Korean flag belongs to
+        // the phase that just ended.
+        isPlayingKoreanTranslation = false
         // Build 7 — generation stamp for this ayah's observers. A stop
         // and restart leaves already-dispatched end-of-item Tasks in
         // flight; without this check they run against the NEW playback,
         // wipe its observers and advance it to the wrong ayah.
         let generation = playbackGeneration
         let url: URL?
-        // Offline download (build 5): play the downloaded 64kbps file for
-        // this ayah when the surah was downloaded for the current reciter;
-        // stream from EveryAyah otherwise. localFileURL is nil unless the
-        // file is on disk, so a missing/partial download just streams.
+        // Paired mode: the Arabic is the reciter chosen in Settings
+        // (default Shatri) — same resolution as the other verse-sync
+        // modes (downloaded file first, then the reciter's EveryAyah
+        // folder, then the Shatri fallback).
         if let local = DownloadStore.shared.localFileURL(surah: surah, ayah: ayah, reciter: settings.quranReciter) {
+            // Offline download (build 5): play the downloaded 64kbps file
+            // for this ayah when the surah was downloaded for the current
+            // reciter; stream from EveryAyah otherwise. localFileURL is
+            // nil unless the file is on disk, so a missing/partial
+            // download just streams.
             url = local
         } else {
             switch mode {
-            case .bilingualVerseSync, .arabicVerseSync, .koreanVerseSync:
+            case .bilingualVerseSync, .arabicVerseSync, .koreanVerseSync, .shatriKoreanVerseSync:
                 if let folder = settings.quranReciter.everyAyahFolder {
                     url = URL(string: "https://everyayah.com/data/\(folder)/\(String(format: "%03d%03d", surah, ayah)).mp3")
                 } else {
@@ -380,7 +439,11 @@ final class AudioService: ObservableObject {
         observeNotification(name: .AVPlayerItemDidPlayToEndTime, object: item) { [weak self] _ in
             Task { @MainActor in
                 guard let self, generation == self.playbackGeneration else { return }
-                if self.mode == .bilingualVerseSync || self.mode == .koreanVerseSync {
+                if self.mode == .shatriKoreanVerseSync {
+                    // Arabic finished — play the Korean translation for the
+                    // same ayah from R2, then move on.
+                    await self.playKoreanAyahAudio(surah: surah, ayah: ayah)
+                } else if self.mode == .bilingualVerseSync || self.mode == .koreanVerseSync {
                     // Play the translation voice for the same ayah, then move on.
                     await self.playTranslationVoice(surah: surah, ayah: ayah, generation: generation)
                 } else {
@@ -447,25 +510,36 @@ final class AudioService: ObservableObject {
         let text = item.translation(for: language)
         guard !text.isEmpty else { return }
         let utterance = AVSpeechUtterance(string: text)
-        // Build 5 — male-voice rule: prefer a male device voice for the
-        // language when one is installed; fall back to the default voice
-        // for the locale when none exists (never silence).
-        utterance.voice = Self.preferredMaleVoice(for: language.speechCode)
-            ?? AVSpeechSynthesisVoice(language: language.speechCode)
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(max(0.5, min(2.0, playbackSpeed)))
-        // Safety timeout: if the device voice never finishes (no voice
-        // installed, audio route gone), stop waiting instead of stalling
-        // playback on this ayah forever. This must be far longer than real
-        // speech: the device voice reads Korean at roughly 5–6 chars/sec,
-        // and a slower playback speed stretches it further — a 171-char
-        // ayah like 2:25 takes ~31s at normal speed. The old ~10 chars/sec
+        // Build 8 — watch item: when the phone has NO voice for this
+        // language at all (both lookups nil), say nothing and move on.
+        // Speaking with the system default (usually English) would
+        // garble the text — e.g. reading Urdu ، as "comma" — which is
+        // worse than silence; the caller advances to the next ayah.
+        guard let voice = Self.preferredMaleVoice(for: language.speechCode)
+            ?? AVSpeechSynthesisVoice(language: language.speechCode) else { return }
+        utterance.voice = voice
+        // Build 8 — TTS tuning (one place, covers all TTS languages):
+        // low/heavy pitch, slow and gentle, full volume. Volume 1.0 is
+        // already the iOS maximum — it cannot be forced above the ayah
+        // recitation, only matched; a real iPhone must judge the balance.
+        utterance.pitchMultiplier = 0.85
+        utterance.volume = 1.0
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(max(0.5, min(2.0, playbackSpeed))) * 0.85
+        // Safety timeout: if the device voice never finishes (audio route
+        // gone), stop waiting instead of stalling playback on this ayah
+        // forever. This must be far longer than real speech: the device
+        // voice reads Korean at roughly 5–6 chars/sec, and a slower
+        // playback speed stretches it further — a 171-char ayah like
+        // 2:25 takes ~31s at normal speed. The old ~10 chars/sec
         // estimate cut long ayahs off mid-way (2:20, 2:25). 4 chars/sec
-        // plus the real playback speed leaves a wide margin; the timeout
+        // plus the real playback speed leaves a wide margin; the build-8
+        // slowdown (×0.85 on the rate) stretches speech by ~1.18×, so
+        // the margin drops to 3.4 chars/sec (4.0 × 0.85). The timeout
         // only ever fires when speech is genuinely stuck.
         // The timeout is a plain Task (it inherits the MainActor, so it may
         // touch the synthesizer); stopping the speech fires the delegate's
         // didCancel, which resumes the continuation below.
-        let timeoutSeconds = max(30.0, Double(text.count) / 4.0 / max(0.5, min(2.0, playbackSpeed)))
+        let timeoutSeconds = max(30.0, Double(text.count) / 3.4 / max(0.5, min(2.0, playbackSpeed)))
         let timeoutTask = Task {
             try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
             speechSynthesizer.stopSpeaking(at: .immediate)
@@ -487,12 +561,17 @@ final class AudioService: ObservableObject {
     /// playback, so every advance below is gated on it.
     private func playTranslationVoice(surah: Int, ayah: Int, generation: Int) async {
         removeNotificationObservers()
-        let voice = settings.translationVoice
         // The language whose text is shown (and whose text TTS must read
-        // if the recording fails). NOT voice.language: for Hindi the voice
-        // is .urduShamshad, whose .language is .urdu — falling back to it
-        // would read Urdu text while Hindi is on screen.
+        // if the recording fails). NOT voice.language: the resolved voice
+        // may read another language's recording, and falling back to it
+        // would read the wrong text while that language is on screen.
         let displayLanguage = settings.language
+        // Build 8 — resolve through voiceForTranslation, not the stored
+        // setting directly: auto-play must match the one-shot buttons
+        // (Urdu → Shamshad by default, English → Ibrahim Walk, Korean →
+        // QuranEnc-or-TTS, Hindi/Spanish/Bengali → device TTS), while an
+        // explicit TTS pick is still honored in every language.
+        let voice = voiceForTranslation(language: displayLanguage)
         // Device voice: read the translation aloud in the interface language.
         if voice == .device {
             await speakTranslation(surah: surah, ayah: ayah)
@@ -540,15 +619,81 @@ final class AudioService: ObservableObject {
         }
     }
 
+    /// Korean translation phase of the Shatri + Korean mode (build 8):
+    /// after Shatri's Arabic ayah finishes, play the same ayah's Korean
+    /// translation from the R2 ayah bucket ("001001.mp3" … "114006.mp3").
+    /// currentAyah stays on the ayah through both phases, so the highlight
+    /// and auto-scroll do not move. If the R2 file fails to load, the error
+    /// is shown and playback advances — never stalls. Same observer
+    /// discipline as playAyah/playTranslationVoice: observers are cleared
+    /// at the start, tokens are kept in notificationTokens, and stale
+    /// callbacks are ignored via the generation stamp.
+    private func playKoreanAyahAudio(surah: Int, ayah: Int) async {
+        removeNotificationObservers()
+        let generation = playbackGeneration
+        isPlayingKoreanTranslation = true
+        guard let url = QuranApiService.buildKoreanAyahAudioURL(surahNumber: surah, ayahNumber: ayah) else {
+            isPlayingKoreanTranslation = false
+            advanceAfterAyah()
+            return
+        }
+        let item = AVPlayerItem(url: url)
+        // If the file cannot load (R2 key missing, network blocked), the
+        // status becomes .failed and the end-of-item notification never
+        // fires — show the error and move on instead of stalling.
+        statusObservation?.invalidate()
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            Task { @MainActor in
+                guard let self, generation == self.playbackGeneration else { return }
+                if observed.status == .failed {
+                    self.isPlaying = false
+                    self.isPlayingKoreanTranslation = false
+                    self.audioError = observed.error?.localizedDescription ?? "Korean audio failed to load"
+                    self.advanceAfterAyah()
+                }
+            }
+        }
+        player = AVPlayer(playerItem: item)
+        player?.defaultRate = Float(playbackSpeed)
+        player?.play()
+        player?.rate = Float(playbackSpeed)
+        isPlaying = true
+        observeNotification(name: .AVPlayerItemFailedToPlayToEndTime, object: item) { [weak self] note in
+            Task { @MainActor in
+                guard let self, generation == self.playbackGeneration else { return }
+                // Same failure handling as playAyah: show the error, do not
+                // advance here — the status observer advances on failure.
+                // The flag guard stops a late failure callback from
+                // clobbering the next ayah after the status handler
+                // already advanced.
+                guard self.isPlayingKoreanTranslation else { return }
+                self.isPlaying = false
+                self.isPlayingKoreanTranslation = false
+                self.audioError = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription ?? "Korean audio failed to load"
+            }
+        }
+        updateNowPlaying(surah: SurahCatalog.surah(number: surah), ayah: ayah)
+        observeNotification(name: .AVPlayerItemDidPlayToEndTime, object: item) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, generation == self.playbackGeneration else { return }
+                self.isPlayingKoreanTranslation = false
+                self.advanceAfterAyah()
+            }
+        }
+    }
+
     /// Translation voice for chapter-audio mode. Uses its OWN player and
     /// waits for the file's duration, so it never touches the chapter
     /// player or triggers playNext() (the shared playTranslationVoice does
     /// both, which broke chapter sync after the first ayah).
     private func playTranslationVoiceSeparate(surah: Int, ayah: Int) async {
-        let voice = settings.translationVoice
         // See playTranslationVoice: TTS fallbacks must read the displayed
-        // language, never the recording's language (Hindi + Shamshad).
+        // language, never the recording's language.
         let displayLanguage = settings.language
+        // Build 8 — resolve through voiceForTranslation, like
+        // playTranslationVoice above, so chapter-audio auto-play agrees
+        // with the buttons too.
+        let voice = voiceForTranslation(language: displayLanguage)
         if voice == .device {
             await speakTranslation(surah: surah, ayah: ayah)
             return
@@ -584,6 +729,37 @@ final class AudioService: ObservableObject {
         translationPlayer.pause()
     }
 
+    /// Korean ayah audio for chapter-audio reciters (Afasy/Saud) in the
+    /// paired mode. Uses its OWN player and waits for the file's duration,
+    /// so it never touches the chapter player — same pattern as
+    /// playTranslationVoiceSeparate. A file that fails to load is skipped
+    /// (the Arabic already played) and the error is shown. Known wart,
+    /// shared with the translation separate player: a stop tapped during
+    /// the Korean clip does not silence this local player until the clip
+    /// ends (a few seconds).
+    private func playKoreanAyahAudioSeparate(surah: Int, ayah: Int) async {
+        isPlayingKoreanTranslation = true
+        defer { isPlayingKoreanTranslation = false }
+        guard let url = QuranApiService.buildKoreanAyahAudioURL(surahNumber: surah, ayahNumber: ayah) else { return }
+        let item = AVPlayerItem(url: url)
+        let koreanPlayer = AVPlayer(playerItem: item)
+        koreanPlayer.defaultRate = Float(playbackSpeed)
+        koreanPlayer.play()
+        koreanPlayer.rate = Float(playbackSpeed)
+        let duration = try? await item.asset.load(.duration)
+        let seconds = duration.map { CMTimeGetSeconds($0) } ?? 0
+        if seconds.isFinite, seconds > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000 / max(0.5, playbackSpeed)))
+        } else {
+            // No duration = the file did not load: show the error and
+            // move on instead of waiting on a dead file.
+            audioError = "Korean audio failed to load"
+            koreanPlayer.pause()
+            return
+        }
+        koreanPlayer.pause()
+    }
+
     // MARK: - One-shot translation playback (build 2)
 
     /// Play one ayah's translation audio in the given language, once.
@@ -606,22 +782,23 @@ final class AudioService: ObservableObject {
 
     /// Recorded voice for a translation language: the voice chosen in
     /// Settings when it reads that language, else the default recorded
-    /// voice for the language (Shamshad Ali Khan for Urdu — and for Hindi,
-    /// which reuses the Urdu recording; Ibrahim Walk for English; QuranEnc
-    /// for Korean, which falls back to the device voice, since QuranEnc
-    /// hosts no Korean translation audio). Spanish and Bengali have no
-    /// recording, so they use the device voice.
+    /// voice for the language (Shamshad Ali Khan for Urdu; Ibrahim Walk
+    /// for English; QuranEnc for Korean, which falls back to the device
+    /// voice, since QuranEnc hosts no Korean translation audio).
+    /// Hindi, Spanish and Bengali have no recording, so they use the
+    /// device voice. Build 8 — an explicit TTS pick (.device) is
+    /// honored in every language, including Urdu: with the stored
+    /// default now .urduShamshad, .device in Settings can only mean the
+    /// user chose TTS, so it must not be overridden back to Shamshad.
     private func voiceForTranslation(language: AppLanguage) -> TranslationVoice {
         let chosen = settings.translationVoice
-        if chosen != .device && chosen.language == language { return chosen }
-        // Hindi uses the Urdu recording (Shamshad Ali Khan): the chosen
-        // voice's .language is .urdu, so the check above misses Hindi —
-        // the switch below returns the same voice for it.
+        if chosen == .device { return .device }
+        if chosen.language == language { return chosen }
         switch language {
         case .urdu: return .urduShamshad
         case .english: return .englishIbrahimWalk
         case .korean: return .koreanQuranEnc
-        case .hindi: return .urduShamshad
+        case .hindi: return .device
         case .spanish: return .device
         case .bengali: return .device
         }
@@ -869,7 +1046,7 @@ final class AudioService: ObservableObject {
             // One file for the whole surah: seek inside it, don't swap in
             // a per-ayah file (the old code played Shatri verse audio here).
             seekToAyah(next)
-        } else if settings.quranReciter.isChapterAudio && (mode == .bilingualVerseSync || mode == .arabicVerseSync || mode == .koreanVerseSync) {
+        } else if settings.quranReciter.isChapterAudio && (mode == .bilingualVerseSync || mode == .arabicVerseSync || mode == .koreanVerseSync || mode == .shatriKoreanVerseSync) {
             // Chapter-audio mode: restart the timing loop from the next ayah.
             Task { await playChapterSync(surah: surah, startAyah: next) }
         } else {
@@ -889,7 +1066,7 @@ final class AudioService: ObservableObject {
         repeatAyahPlays = 0
         if mode.isFullSurahStreaming {
             seekToAyah(ayah - 1)
-        } else if settings.quranReciter.isChapterAudio && (mode == .bilingualVerseSync || mode == .arabicVerseSync || mode == .koreanVerseSync) {
+        } else if settings.quranReciter.isChapterAudio && (mode == .bilingualVerseSync || mode == .arabicVerseSync || mode == .koreanVerseSync || mode == .shatriKoreanVerseSync) {
             Task { await playChapterSync(surah: surah, startAyah: ayah - 1) }
         } else {
             Task { await playAyah(surah: surah, ayah: ayah - 1) }
@@ -942,6 +1119,7 @@ final class AudioService: ObservableObject {
         player?.pause()
         player = nil
         isPlaying = false
+        isPlayingKoreanTranslation = false
         isLoading = false
         audioError = nil
         playingTranslationLanguage = nil
@@ -950,6 +1128,7 @@ final class AudioService: ObservableObject {
         ayahs = []
         timings = []
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        UIApplication.shared.isIdleTimerDisabled = false
     }
 }
 

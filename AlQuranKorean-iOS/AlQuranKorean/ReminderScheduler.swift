@@ -10,6 +10,7 @@ import UserNotifications
 final class ReminderScheduler {
     static let shared = ReminderScheduler()
     private let identifier = "daily-quran-reminder"
+    private let testIdentifier = "daily-quran-reminder-test"
 
     func requestAuthorization() async -> Bool {
         do {
@@ -19,15 +20,10 @@ final class ReminderScheduler {
         }
     }
 
-    /// (Re)schedules the daily reminder from the current AppSettings. Call whenever the
-    /// toggle, time, or portion changes; disabling removes the pending request.
-    func apply(settings: AppSettings) async {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [identifier])
-        guard settings.dailyReminderEnabled else { return }
-        let granted = await requestAuthorization()
-        guard granted else { return }
-
+    /// Builds the reminder notification content from the current AppSettings.
+    /// Shared by the scheduled daily reminder and the immediate test notification
+    /// so both always carry the same title and body.
+    private func makeContent(settings: AppSettings) -> UNMutableNotificationContent {
         let surah = SurahCatalog.surah(number: settings.lastSurahNumber) ?? SurahCatalog.allSurahs[0]
         let portionText: String
         switch settings.dailyReminderPortion {
@@ -41,6 +37,36 @@ final class ReminderScheduler {
         content.title = "Al-Quran Korean · daily reading"
         content.body = "Time for your daily Qur'an: \(portionText)."
         content.sound = .default
+        return content
+    }
+
+    /// Fires the same reminder notification immediately, for the "Send test notification"
+    /// button in Settings. Uses its own identifier so the scheduled daily request is
+    /// untouched. Only fires when the reminder is on (the button is disabled otherwise).
+    func sendTestNotification(settings: AppSettings) async {
+        guard settings.dailyReminderEnabled else { return }
+        let granted = await requestAuthorization()
+        guard granted else { return }
+        let content = makeContent(settings: settings)
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        let request = UNNotificationRequest(identifier: testIdentifier, content: content, trigger: trigger)
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+        } catch {
+            print("ReminderScheduler: failed to send test notification: \(error)")
+        }
+    }
+
+    /// (Re)schedules the daily reminder from the current AppSettings. Call whenever the
+    /// toggle, time, or portion changes; disabling removes the pending request.
+    func apply(settings: AppSettings) async {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        guard settings.dailyReminderEnabled else { return }
+        let granted = await requestAuthorization()
+        guard granted else { return }
+
+        let content = makeContent(settings: settings)
 
         var components = DateComponents()
         components.hour = settings.dailyReminderHour

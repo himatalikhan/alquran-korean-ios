@@ -109,45 +109,54 @@ struct MushafView: View {
             Text(pageAttributedText(page))
                 .environment(\.layoutDirection, .rightToLeft)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .onTapGesture { if settings.hidePlayerBar { settings.hidePlayerBar = false } else { isFullScreen.toggle() } }
-            HStack {
-                Button {
-                    if currentPage > 0 {
-                        withAnimation { currentPage -= 1 }
+                // Build 8 — a tap never toggles fullscreen: the floating
+                // ••• button is the only way in and out. It only brings
+                // the player bar back when the bar was hidden by the
+                // Settings toggle, and only outside fullscreen.
+                .onTapGesture { if !isFullScreen && settings.hidePlayerBar { settings.hidePlayerBar = false } }
+            // Build 8 — hidden in fullscreen: reading shows only the
+            // mushaf pages (swipe still turns pages); the floating •••
+            // button is the only way back to the controls.
+            if !isFullScreen {
+                HStack {
+                    Button {
+                        if currentPage > 0 {
+                            withAnimation { currentPage -= 1 }
+                        }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.title3.weight(.semibold))
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 36, height: 36)
-                        .contentShape(Rectangle())
-                }
-                .disabled(currentPage <= 0)
-                Button {
-                    if let first = page.ayahNumbers.first { onPlayFromAyah(first) }
-                } label: {
-                    Label(settings.language.playThisPageLabel, systemImage: "play.fill")
-                        .font(.caption.weight(.semibold))
-                }
-                Spacer()
-                if let playing = audio.currentAyah, page.ayahNumbers.contains(playing) {
-                    Text(settings.language.playingAyahLabel(playing))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.emerald)
-                }
-                Text(settings.language.pageOfLabel(page.id + 1, total: pages.count))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Button {
-                    if currentPage < pages.count - 1 {
-                        withAnimation { currentPage += 1 }
+                    .disabled(currentPage <= 0)
+                    Button {
+                        if let first = page.ayahNumbers.first { onPlayFromAyah(first) }
+                    } label: {
+                        Label(settings.language.playThisPageLabel, systemImage: "play.fill")
+                            .font(.caption.weight(.semibold))
                     }
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 36, height: 36)
-                        .contentShape(Rectangle())
+                    Spacer()
+                    if let playing = audio.currentAyah, page.ayahNumbers.contains(playing) {
+                        Text(settings.language.playingAyahLabel(playing))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.emerald)
+                    }
+                    Text(settings.language.pageOfLabel(page.id + 1, total: pages.count))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        if currentPage < pages.count - 1 {
+                            withAnimation { currentPage += 1 }
+                        }
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.title3.weight(.semibold))
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(currentPage >= pages.count - 1)
                 }
-                .disabled(currentPage >= pages.count - 1)
             }
         }
         .padding(.horizontal, 16)

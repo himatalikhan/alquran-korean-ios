@@ -3,6 +3,7 @@
 // No third-party dependencies.
 
 import Foundation
+import SwiftUI // Build 8 — AppThemeMode palette is SwiftUI Color.
 
 enum RevelationType: String, Codable, CaseIterable {
     case makkah = "MAKKAH"
@@ -108,13 +109,23 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
         switch self { case .korean: return "시스템"; case .urdu: return "سسٹم"; case .english: return "System"; case .hindi: return "सिस्टम"; case .spanish: return "Sistema"; case .bengali: return "সিস্টেম" }
     }
     var themeLightLabel: String {
-        switch self { case .korean: return "양피지 밝음"; case .urdu: return "ہلکا (پارچمنٹ)"; case .english: return "Parchment Light"; case .hindi: return "हल्का (पार्चमेंट)"; case .spanish: return "Pergamino claro"; case .bengali: return "পার্চমেন্ট লাইট" }
+        // Build 8 — the day theme is clean off-white/white, no yellow or
+        // cream tint, so it is named "Day Light", not "Parchment Light".
+        switch self { case .korean: return "낮 밝음"; case .urdu: return "روشن (دن)"; case .english: return "Day Light"; case .hindi: return "हल्का (दिन)"; case .spanish: return "Claro (día)"; case .bengali: return "দিনের আলো" }
     }
     var themeDarkLabel: String {
         switch self { case .korean: return "에메랄드 어둡게"; case .urdu: return "گہرا (زمرد)"; case .english: return "Emerald Dark"; case .hindi: return "गहरा (ज़ुमरुद)"; case .spanish: return "Esmeralda oscuro"; case .bengali: return "এমারেল্ড ডার্ক" }
     }
+    // Build 8 — second dark theme: blacker than Emerald Dark, same gold
+    // accents, white text. Offered in Settings next to Emerald Dark.
+    var themeEmeraldBlackLabel: String {
+        switch self { case .korean: return "에메랄드 블랙"; case .urdu: return "سیاہ (زمرد)"; case .english: return "Emerald Black"; case .hindi: return "काला (ज़ुमरुद)"; case .spanish: return "Esmeralda negro"; case .bengali: return "এমারেল্ড কালো" }
+    }
     var koreanEditionSection: String {
         switch self { case .korean: return "한국어 번역판"; case .urdu: return "کورین ترجمہ ایڈیشن"; case .english: return "Korean translation edition"; case .hindi: return "कोरियाई अनुवाद संस्करण"; case .spanish: return "Edición de traducción coreana"; case .bengali: return "কোরীয় অনুবাদ সংস্করণ" }
+    }
+    var englishEditionSection: String {
+        switch self { case .korean: return "영어 번역판"; case .urdu: return "انگریزی ترجمہ ایڈیشن"; case .english: return "English translation edition"; case .hindi: return "अंग्रेज़ी अनुवाद संस्करण"; case .spanish: return "Edición de traducción en inglés"; case .bengali: return "ইংরেজি অনুবাদ সংস্করণ" }
     }
     var editionLabel: String {
         switch self { case .korean: return "판"; case .urdu: return "ایڈیشن"; case .english: return "Edition"; case .hindi: return "संस्करण"; case .spanish: return "Edición"; case .bengali: return "সংস্করণ" }
@@ -139,6 +150,11 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     }
     var hidePlayerBarLabel: String {
         switch self { case .korean: return "하단 플레이어 숨기기"; case .urdu: return "نیچے والا پلیئر چھپائیں"; case .english: return "Hide bottom player bar"; case .hindi: return "नीचे वाला प्लेयर छिपाएँ"; case .spanish: return "Ocultar el reproductor inferior"; case .bengali: return "নিচের প্লেয়ার বার লুকান" }
+    }
+    // Build 8 — main Settings toggle: keep the screen on while reading
+    // or reciting, instead of letting it sleep.
+    var keepScreenOnLabel: String {
+        switch self { case .korean: return "화면 켜짐 유지"; case .urdu: return "اسکرین آن رکھیں"; case .english: return "Keep screen on"; case .hindi: return "स्क्रीन चालू रखें"; case .spanish: return "Mantener la pantalla encendida"; case .bengali: return "স্ক্রিন চালু রাখুন" }
     }
     var showPlayerLabel: String {
         switch self { case .korean: return "플레이어 표시"; case .urdu: return "پلیئر دکھائیں"; case .english: return "Show player"; case .hindi: return "प्लेयर दिखाएँ"; case .spanish: return "Mostrar reproductor"; case .bengali: return "প্লেয়ার দেখান" }
@@ -346,24 +362,50 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
         case .korean: return [.device, .koreanQuranEnc]
         case .urdu: return [.device, .urduShamshad]
         case .english: return [.device, .englishIbrahimWalk]
-        case .hindi: return [.device, .urduShamshad]
+        case .hindi: return [.device]
         case .spanish: return [.device]
         case .bengali: return [.device]
         }
     }
 
-    /// Recitation modes offered for this interface language. The Korean
-    /// full-surah (Aswat/Waheed) mode is a Korean recitation option, so it
-    /// is only listed when the interface is Korean.
+    /// Default translation voice for this interface language (build 8):
+    /// Shamshad for Urdu, Ibrahim Walk for English, QuranEnc for Korean,
+    /// device TTS for Hindi/Spanish/Bengali. Used when a stored voice is
+    /// not offered in the new language after a language switch.
+    var defaultTranslationVoice: TranslationVoice {
+        switch self {
+        case .urdu: return .urduShamshad
+        case .english: return .englishIbrahimWalk
+        case .korean: return .koreanQuranEnc
+        case .hindi, .spanish, .bengali: return .device
+        }
+    }
+
+    /// Recitation modes offered for this interface language. The three
+    /// Korean audio choices (Saud + Korean, Arabic + Korean, Waheed +
+    /// Korean) are Korean-only, so they are listed only when the interface
+    /// is Korean — and first, in that order.
     var availableRecitationModes: [RecitationMode] {
         switch self {
-        case .korean: return RecitationMode.allCases
-        default: return RecitationMode.allCases.filter { $0 != .aswatFullSurah }
+        case .korean: return [.saudAlShuraimFullSurah, .shatriKoreanVerseSync, .aswatFullSurah, .bilingualVerseSync, .arabicVerseSync, .koreanVerseSync]
+        default: return RecitationMode.allCases.filter { $0 != .aswatFullSurah && $0 != .saudAlShuraimFullSurah && $0 != .shatriKoreanVerseSync }
         }
     }
     var isRTL: Bool { self == .urdu }
     static func from(code: String?) -> AppLanguage {
         AppLanguage(rawValue: code ?? "") ?? .korean
+    }
+    /// Build 8 — first launch, nothing saved yet: the first of the
+    /// iPhone's preferred languages (Locale.preferredLanguages, e.g.
+    /// "ko-KR", "ur-PK", "en-US") that the app supports. The region
+    /// subtag is stripped before matching; English when the list holds
+    /// none of the six supported languages.
+    static func fromPreferredLanguages(_ codes: [String]) -> AppLanguage {
+        for code in codes {
+            let base = code.split(separator: "-").first.map(String.init) ?? code
+            if let language = AppLanguage(rawValue: base) { return language }
+        }
+        return .english
     }
 }
 
@@ -407,7 +449,49 @@ enum DisplayMode: String, Codable, CaseIterable {
 }
 
 enum AppThemeMode: String, Codable, CaseIterable {
-    case system, light, dark
+    case system, light, dark, emeraldBlack
+}
+
+// MARK: - Build 8 theme palette
+//
+// The theme's own colours, so every screen paints from the same values.
+// Day is pure white (no yellow/cream tint); Emerald Dark is a blackish
+// dark green, not bright or saturated green; Emerald Black is blacker
+// still, with the same gold accents and white text on both dark themes.
+// The app-wide colour-scheme plumbing is unchanged (AlQuranKoreanApp
+// maps the mode to .preferredColorScheme — .emeraldBlack returns .dark,
+// same as .dark).
+extension AppThemeMode {
+    /// Screen background.
+    var backgroundColor: Color {
+        switch self {
+        case .system: return Color(UIColor.systemBackground)
+        case .light: return .white
+        case .dark: return Color(red: 0.02, green: 0.10, blue: 0.08)
+        case .emeraldBlack: return .black
+        }
+    }
+    /// Card / row surface (e.g. the Continue Reading card): one solid
+    /// colour per theme, never multicoloured.
+    var surfaceColor: Color {
+        switch self {
+        case .system: return Color(UIColor.secondarySystemBackground)
+        case .light: return Color(red: 0.96, green: 0.96, blue: 0.96)
+        case .dark: return Color(red: 0.05, green: 0.18, blue: 0.14)
+        case .emeraldBlack: return Color(red: 0.04, green: 0.08, blue: 0.06)
+        }
+    }
+    /// Main text colour. Night ayah text is WHITE on both dark themes,
+    /// never yellow or gold.
+    var textColor: Color {
+        switch self {
+        case .system: return .primary
+        case .light: return Color(red: 0.11, green: 0.11, blue: 0.11)
+        case .dark, .emeraldBlack: return .white
+        }
+    }
+    /// Gold accent — the same on every theme.
+    var accentColor: Color { .gold }
 }
 
 struct SurahInfo: Identifiable, Codable, Hashable {
@@ -442,6 +526,17 @@ struct SurahInfo: Identifiable, Codable, Hashable {
     }
 }
 
+/// One numbered footnote on a translation (build 8). Quran.com's
+/// Saheeh International (resource 20) marks footnotes as
+/// `<sup foot_note=ID>N</sup>`; `number` is the N shown in the reader,
+/// `id` is the Quran.com footnote id used to fetch the text, and
+/// `text` is empty until that text is loaded (on tap).
+struct Footnote: Codable, Hashable, Identifiable {
+    let id: Int
+    let number: Int
+    var text: String
+}
+
 struct AyahItem: Identifiable, Codable, Hashable {
     let surahNumber: Int
     let ayahNumber: Int
@@ -453,7 +548,9 @@ struct AyahItem: Identifiable, Codable, Hashable {
     var hindiTranslation: String = ""
     var spanishTranslation: String = ""
     var bengaliTranslation: String = ""
-    var footnotes: String = ""
+    /// Build 8 structured footnotes for this ayah (English / Saheeh
+    /// International only). Empty when the edition has no footnotes.
+    var footnoteList: [Footnote] = []
     var translationEdition: String
 
     var id: String { verseKey }
@@ -466,6 +563,30 @@ struct AyahItem: Identifiable, Codable, Hashable {
         case .hindi: return hindiTranslation
         case .spanish: return spanishTranslation
         case .bengali: return bengaliTranslation
+        }
+    }
+}
+
+// Build 8 (D2) — per-language transliteration of this ayah's Arabic.
+// Korean/Spanish/Hindi/Bengali are GENERATED by rule from the Uthmani
+// text (TransliterationGenerator.swift); English keeps the fetched Roman
+// line (AlQuran Cloud en.transliteration), passed in by the reader;
+// Urdu is excluded by decision (2026-12-06/07) and returns "".
+extension AyahItem {
+    func transliteration(for language: AppLanguage, romanTransliteration: String = "") -> String {
+        switch language {
+        case .korean:
+            return TransliterationGenerator.hangul(arabicUthmani)
+        case .spanish:
+            return TransliterationGenerator.spanish(arabicUthmani)
+        case .hindi:
+            return TransliterationGenerator.devanagari(arabicUthmani)
+        case .bengali:
+            return TransliterationGenerator.bengali(arabicUthmani)
+        case .english:
+            return romanTransliteration
+        case .urdu:
+            return ""
         }
     }
 }
@@ -624,10 +745,11 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
     case koreanVerseSync = "KOREAN_VERSE_SYNC"
     case aswatFullSurah = "ASWAT_FULL_SURAH"
     case saudAlShuraimFullSurah = "SAUD_AL_SHURAIM_FULL_SURAH"
+    case shatriKoreanVerseSync = "SHATRI_KOREAN_VERSE_SYNC"
 
     var id: String { rawValue }
     var supportsVerseSync: Bool {
-        self == .bilingualVerseSync || self == .arabicVerseSync || self == .koreanVerseSync
+        self == .bilingualVerseSync || self == .arabicVerseSync || self == .koreanVerseSync || self == .shatriKoreanVerseSync
     }
     var isFullSurahStreaming: Bool {
         self == .aswatFullSurah || self == .saudAlShuraimFullSurah
@@ -637,6 +759,7 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
         case .bilingualVerseSync: return "아랍어+번역"
         case .arabicVerseSync: return "아랍어 (알 샤트리)"
         case .koreanVerseSync: return "번역 낭송"
+        case .shatriKoreanVerseSync: return "아랍어+한국어"
         case .aswatFullSurah: return "와히드 + 한국어"
         case .saudAlShuraimFullSurah: return "사우드 + 한국어"
         }
@@ -675,6 +798,12 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
         case (.saudAlShuraimFullSurah, .hindi): return "सऊद + कोरियाई"
         case (.saudAlShuraimFullSurah, .spanish): return "Saud + coreano"
         case (.saudAlShuraimFullSurah, .bengali): return "সাউদ + কোরীয়"
+        case (.shatriKoreanVerseSync, .korean): return "아랍어 + 한국어"
+        case (.shatriKoreanVerseSync, .urdu): return "عربی + کورین"
+        case (.shatriKoreanVerseSync, .english): return "Arabic + Korean"
+        case (.shatriKoreanVerseSync, .hindi): return "अरबी + कोरियाई"
+        case (.shatriKoreanVerseSync, .spanish): return "Árabe + coreano"
+        case (.shatriKoreanVerseSync, .bengali): return "আরবি + কোরিয়ান"
         }
     }
     var reciterLabel: String {
@@ -684,6 +813,7 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
         case .koreanVerseSync: return "Translation voice"
         case .aswatFullSurah: return "Waheed Zafar Qasmi + Korean"
         case .saudAlShuraimFullSurah: return "Saud Al-Shuraim + Korean"
+        case .shatriKoreanVerseSync: return "Arabic + Korean"
         }
     }
 }
@@ -708,6 +838,96 @@ enum KoreanEdition: String, Codable, CaseIterable, Identifiable {
     }
     static func from(key: String?) -> KoreanEdition {
         KoreanEdition(rawValue: key ?? "") ?? .rowwad
+    }
+}
+
+/// English translation edition (build 8). The default, Mufti Taqi
+/// Usmani, is NOT on AlQuran Cloud — it comes from fawazahmed0 via
+/// jsDelivr with a Quran.com fallback (the build-7 path, unchanged).
+/// Every other case's raw value IS its AlQuran Cloud identifier
+/// (verified live 2026-12-08: 17 text translations at
+/// api.alquran.cloud/v1/edition/language/en; the transliteration and
+/// audio editions are not offered here). Follows the KoreanEdition
+/// pattern: stored as the raw value in AppSettings (`english_edition`).
+enum EnglishEdition: String, Codable, CaseIterable, Identifiable {
+    case taqiUsmani = "english_taqiusmani"
+    case sahih = "en.sahih"
+    case yusufAli = "en.yusufali"
+    case maududi = "en.maududi"
+    case pickthall = "en.pickthall"
+    case asad = "en.asad"
+    case ahmedAli = "en.ahmedali"
+    case ahmedRazaKhan = "en.ahmedraza"
+    case arberry = "en.arberry"
+    case daryabadi = "en.daryabadi"
+    case hilaliKhan = "en.hilali"
+    case itani = "en.itani"
+    case mubarakpuri = "en.mubarakpuri"
+    case qarai = "en.qarai"
+    case qaribullahDarwish = "en.qaribullah"
+    case sarwar = "en.sarwar"
+    case shakir = "en.shakir"
+    case wahiduddinKhan = "en.wahiduddin"
+
+    var id: String { rawValue }
+    /// AlQuran Cloud identifier, or nil for Taqi Usmani (not on
+    /// AlQuran Cloud — use the jsDelivr / Quran.com path instead).
+    var alQuranCloudIdentifier: String? { self == .taqiUsmani ? nil : rawValue }
+    var title: String {
+        switch self {
+        case .taqiUsmani: return "Mufti Taqi Usmani"
+        case .sahih: return "Saheeh International"
+        case .yusufAli: return "Abdullah Yusuf Ali"
+        case .maududi: return "Abul Ala Maududi"
+        case .pickthall: return "Mohammed Marmaduke William Pickthall"
+        case .asad: return "Muhammad Asad"
+        case .ahmedAli: return "Ahmed Ali"
+        case .ahmedRazaKhan: return "Ahmed Raza Khan"
+        case .arberry: return "A. J. Arberry"
+        case .daryabadi: return "Abdul Majid Daryabadi"
+        case .hilaliKhan: return "Hilali & Khan"
+        case .itani: return "Talal Itani (Clear Qur'an)"
+        case .mubarakpuri: return "Mubarakpuri"
+        case .qarai: return "Qarai"
+        case .qaribullahDarwish: return "Qaribullah & Darwish"
+        case .sarwar: return "Muhammad Sarwar"
+        case .shakir: return "Mohammad Habib Shakir"
+        case .wahiduddinKhan: return "Wahiduddin Khan"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .taqiUsmani: return "Mufti Taqi Usmani · via fawazahmed0 (jsDelivr), fallback Quran.com"
+        case .sahih: return "Saheeh International · via AlQuran Cloud"
+        case .yusufAli: return "Abdullah Yusuf Ali · via AlQuran Cloud"
+        case .maududi: return "Abul Ala Maududi · via AlQuran Cloud"
+        case .pickthall: return "Mohammed Marmaduke William Pickthall · via AlQuran Cloud"
+        case .asad: return "Muhammad Asad · via AlQuran Cloud"
+        case .ahmedAli: return "Ahmed Ali · via AlQuran Cloud"
+        case .ahmedRazaKhan: return "Ahmed Raza Khan · via AlQuran Cloud"
+        case .arberry: return "A. J. Arberry · via AlQuran Cloud"
+        case .daryabadi: return "Abdul Majid Daryabadi · via AlQuran Cloud"
+        case .hilaliKhan: return "Hilali & Khan · via AlQuran Cloud"
+        case .itani: return "Talal Itani (Clear Qur'an) · via AlQuran Cloud"
+        case .mubarakpuri: return "Mubarakpuri · via AlQuran Cloud"
+        case .qarai: return "Qarai · via AlQuran Cloud"
+        case .qaribullahDarwish: return "Qaribullah & Darwish · via AlQuran Cloud"
+        case .sarwar: return "Muhammad Sarwar · via AlQuran Cloud"
+        case .shakir: return "Mohammad Habib Shakir · via AlQuran Cloud"
+        case .wahiduddinKhan: return "Wahiduddin Khan · via AlQuran Cloud"
+        }
+    }
+    /// Quran.com resource id for the matching translation, when one is
+    /// known. Only Saheeh International (20) is used: it is the one
+    /// edition whose Quran.com text carries numbered footnotes.
+    var quranComTranslationId: Int? {
+        switch self {
+        case .sahih: return 20
+        default: return nil
+        }
+    }
+    static func from(key: String?) -> EnglishEdition {
+        EnglishEdition(rawValue: key ?? "") ?? .taqiUsmani
     }
 }
 

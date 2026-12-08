@@ -1,8 +1,12 @@
 // QuranApiService.swift
 // Port of Android QuranApiService.kt — same endpoints, URLSession instead of OkHttp.
 // Arabic Uthmani: Quran.com v4, fallback AlQuran Cloud. Korean: QuranEnc.
-// Urdu: AlQuran Cloud ur.jalandhry. English (Mufti Taqi Usmani): fawazahmed0 quran-api
-// on jsDelivr, fallback Quran.com translations. HTML/footnotes are stripped.
+// Urdu: AlQuran Cloud ur.jalandhry. English: Mufti Taqi Usmani by default
+// (fawazahmed0 quran-api on jsDelivr, fallback Quran.com translations);
+// the other 17 English editions are AlQuran Cloud identifiers
+// (en.sahih, en.yusufali, … — verified live 2026-12-08). HTML/footnotes
+// are stripped, except Saheeh International footnote markers, which are
+// parsed into per-ayah footnote lists (Quran.com resource 20).
 // Build 5: Hindi (hi.hindi), Spanish (es.cortes), Bengali (bn.bengali) and
 // transliteration (en.transliteration) from AlQuran Cloud; tafsir from
 // Quran.com (160 Urdu, 169 English, 381 Bengali) and spa5k tafsir_api
@@ -35,6 +39,16 @@ final class QuranApiService {
     // Same constants as Android QuranApiService.Companion
     static let saudAlShuraimReciterId = 10
     static let r2BaseAudioURL = "https://pub-86d98bfd739d48929f38b0bb1bb687ae.r2.dev"
+    /// Ayah-by-ayah Korean translation audio on the user's own Cloudflare
+    /// Worker (korean-ayahs.himatali.workers.dev), serving the R2 bucket
+    /// (the 6,236 verified clips, split 2026-12-08). Files are named
+    /// "001001.mp3" … "114006.mp3" — 6 digits, no underscore. Verified
+    /// live 2026-12-08: the Worker lists all 6,236 files and sampled
+    /// clips match the local files byte for byte (including the trimmed
+    /// 015001 and the rebuilt 038057 / 080008). NOTE: the plain R2 public
+    /// URL (pub-…r2.dev/korean_ayahs/) does NOT serve these files (404) —
+    /// use this Worker URL, not the R2 URL.
+    static let koreanAyahAudioBaseURL = "https://korean-ayahs.himatali.workers.dev"
     /// Waheed + Korean files on the user's own Cloudflare Worker (https).
     /// Same Aswat Al-Islam originals (Waheed Zafar Qasmi's Arabic + Zubair's
     /// own Korean translation recording, 2000), re-hosted at
@@ -282,7 +296,22 @@ final class QuranApiService {
         try await fetchAlQuranCloudTranslation(surahNumber: surahNumber, edition: "en.transliteration")
     }
 
-    // MARK: - English (Mufti Taqi Usmani)
+    // MARK: - English (Mufti Taqi Usmani, default)
+
+    /// English text for a surah in the selected edition (build 8).
+    /// Taqi Usmani (the default) is NOT on AlQuran Cloud: it comes from
+    /// fawazahmed0 via jsDelivr with a Quran.com fallback (the build-7
+    /// path, unchanged). Every other edition is fetched from AlQuran
+    /// Cloud by its identifier (en.sahih, en.yusufali, …).
+    func fetchEnglishTranslation(surahNumber: Int, edition: EnglishEdition) async throws -> [Int: String] {
+        if edition == .taqiUsmani {
+            return try await fetchEnglishTaqiUsmani(surahNumber: surahNumber)
+        }
+        guard let identifier = edition.alQuranCloudIdentifier else {
+            throw QuranApiError.decoding("no AlQuran Cloud identifier for \(edition.rawValue)")
+        }
+        return try await fetchAlQuranCloudTranslation(surahNumber: surahNumber, edition: identifier)
+    }
 
     func fetchEnglishTaqiUsmani(surahNumber: Int) async throws -> [Int: String] {
         let surah = min(max(surahNumber, 1), 114)
@@ -343,6 +372,77 @@ final class QuranApiService {
             }
             return out
         }
+    }
+
+    // MARK: - Footnotes (build 8, Quran.com Saheeh International only)
+
+    /// Parses `<sup foot_note=ID>N</sup>` markers out of a raw Quran.com
+    /// translation string. Returns the text with the markers removed
+    /// (still HTML-cleaned afterwards) plus the markers in order as
+    /// (display number, Quran.com footnote id). The number comes from
+    /// the tag body, NOT the id: in one ayah the ids run one way and
+    /// the numbers the other (2:255: ids 196031…196026, numbers 1…6).
+    /// The attribute may be quoted or unquoted; other `<sup>` tags
+    /// without a foot_note id are dropped without a marker.
+    static func extractFootnoteMarkers(from raw: String) -> (text: String, markers: [(number: Int, id: Int)]) {
+        let pattern = "<sup[^>]*foot_note=[\"']?(\\d+)[\"']?[^>]*>(\\d+)</sup>"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return (Self.cleanHtmlText(raw), [])
+        }
+        let range = NSRange(raw.startIndex..., in: raw)
+        var markers: [(number: Int, id: Int)] = []
+        for match in regex.matches(in: raw, range: range) {
+            guard match.numberOfRanges == 3,
+                  let idRange = Range(match.range(at: 1), in: raw),
+                  let numberRange = Range(match.range(at: 2), in: raw),
+                  let id = Int(raw[idRange]),
+                  let number = Int(raw[numberRange]) else { continue }
+            markers.append((number: number, id: id))
+        }
+        let stripped = regex.stringByReplacingMatches(in: raw, range: range, withTemplate: "")
+        return (Self.cleanHtmlText(stripped), markers)
+    }
+
+    /// Footnote markers for a whole surah, keyed by ayah number — one
+    /// Quran.com call (`verses/by_chapter` with translations=20,
+    /// per_page=300 covers every surah: the longest, Surah 2, has 286
+    /// verses). Best-effort: any failure returns [:] and the surah
+    /// simply shows no footnote numbers. Only Saheeh International
+    /// (resource 20) is used — verified live 2026-12-08: 79 of 286
+    /// verses in Surah 2 carry markers; the AlQuran Cloud editions
+    /// (including en.sahih) and Taqi Usmani carry none.
+    func fetchSahihFootnoteMarkers(surahNumber: Int) async -> [Int: [Footnote]] {
+        let surah = min(max(surahNumber, 1), 114)
+        let url = "https://api.quran.com/api/v4/verses/by_chapter/\(surah)?translations=20&per_page=300"
+        guard let json = try? await getJSON(url),
+              let verses = json["verses"] as? [[String: Any]] else { return [:] }
+        var out: [Int: [Footnote]] = [:]
+        for v in verses {
+            guard let key = v["verse_key"] as? String,
+                  let ayah = Int(key.split(separator: ":").last ?? ""),
+                  let translations = v["translations"] as? [[String: Any]],
+                  let text = translations.first?["text"] as? String else { continue }
+            let (_, markers) = Self.extractFootnoteMarkers(from: text)
+            guard !markers.isEmpty else { continue }
+            out[ayah] = markers.map { Footnote(id: $0.id, number: $0.number, text: "") }
+        }
+        return out
+    }
+
+    /// Footnote text for one Quran.com foot_note id, or nil when it
+    /// cannot be fetched. Endpoint verified live 2026-12-08:
+    /// `/api/v4/foot_notes/{id}` (plural, underscore) — the singular
+    /// `/api/v4/footnotes/{id}` is a 404. Response shape:
+    /// `{ "foot_note": { "id": N, "text": "...", "language_name": "english" } }`.
+    /// Text is fetched on tap (not at surah load) so a surah with many
+    /// footnotes costs one extra call, not one per footnote.
+    func fetchFootnoteText(id: Int) async -> String? {
+        let url = "https://api.quran.com/api/v4/foot_notes/\(id)"
+        guard let json = try? await getJSON(url),
+              let note = json["foot_note"] as? [String: Any],
+              let text = note["text"] as? String else { return nil }
+        let cleaned = Self.cleanHtmlText(text)
+        return cleaned.isEmpty ? nil : cleaned
     }
 
     // MARK: - Tafsir (build 5)
@@ -453,10 +553,16 @@ final class QuranApiService {
     /// into AyahItems (build 5: the old bilingual fetch loaded Korean plus
     /// Urdu/English together; now one language is fetched per surah, so a
     /// language switch in the reader reloads with the new language).
+    /// `englishEdition` defaults to Taqi Usmani so existing call sites
+    /// compile unchanged; the merge step passes
+    /// `settings.englishEdition`. Footnote markers are attached only for
+    /// English + Saheeh International (the one edition with footnotes);
+    /// the marker fetch is best-effort and never fails the surah load.
     func fetchSurah(
         surahNumber: Int,
         edition: KoreanEdition,
-        language: AppLanguage
+        language: AppLanguage,
+        englishEdition: EnglishEdition = .taqiUsmani
     ) async throws -> [AyahItem] {
         let surah = min(max(surahNumber, 1), 114)
         async let arabic = fetchUthmaniArabic(surahNumber: surah)
@@ -470,13 +576,20 @@ final class QuranApiService {
         case .urdu:
             translationMap = (try? await fetchUrduJalandhry(surahNumber: surah)) ?? [:]
         case .english:
-            translationMap = (try? await fetchEnglishTaqiUsmani(surahNumber: surah)) ?? [:]
+            translationMap = (try? await fetchEnglishTranslation(surahNumber: surah, edition: englishEdition)) ?? [:]
         case .hindi:
             translationMap = (try? await fetchHindiTranslation(surahNumber: surah)) ?? [:]
         case .spanish:
             translationMap = (try? await fetchSpanishTranslation(surahNumber: surah)) ?? [:]
         case .bengali:
             translationMap = (try? await fetchBengaliTranslation(surahNumber: surah)) ?? [:]
+        }
+        // Footnotes (build 8): only Quran.com's Saheeh International
+        // carries numbered footnotes. One extra call per surah load;
+        // the showFootnotes toggle gates display, not this fetch.
+        var footnoteMap: [Int: [Footnote]] = [:]
+        if language == .english && englishEdition == .sahih {
+            footnoteMap = await fetchSahihFootnoteMarkers(surahNumber: surah)
         }
         let info = SurahCatalog.surah(number: surah)
         let count = info?.ayahCount ?? (arabicMap.keys.max() ?? 0)
@@ -498,6 +611,7 @@ final class QuranApiService {
             case .spanish: item.spanishTranslation = translationMap[ayah] ?? ""
             case .bengali: item.bengaliTranslation = translationMap[ayah] ?? ""
             }
+            if let notes = footnoteMap[ayah] { item.footnoteList = notes }
             return item
         }
     }
@@ -568,6 +682,13 @@ final class QuranApiService {
 
     static func buildShatriEveryAyahURL(surahNumber: Int, ayahNumber: Int) -> URL? {
         URL(string: "https://everyayah.com/data/Abu_Bakr_Ash-Shaatree_128kbps/\(String(format: "%03d%03d", surahNumber, ayahNumber)).mp3")
+    }
+
+    /// Per-ayah Korean translation audio from R2: "001001.mp3" for Surah 1,
+    /// Ayah 1 — 6-digit zero-padded, no underscore. Used by the Shatri +
+    /// Korean verse-sync mode (AudioService.playKoreanAyahAudio).
+    static func buildKoreanAyahAudioURL(surahNumber: Int, ayahNumber: Int) -> URL? {
+        URL(string: "\(koreanAyahAudioBaseURL)/\(String(format: "%03d%03d", surahNumber, ayahNumber)).mp3")
     }
 
     /// Per-ayah translation-voice audio URL for the selected voice.

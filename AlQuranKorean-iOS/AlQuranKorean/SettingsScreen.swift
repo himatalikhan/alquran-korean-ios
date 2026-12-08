@@ -14,8 +14,20 @@ struct SettingsScreen: View {
         NavigationStack {
             Form {
                 Section(settings.language.readingSection) {
+                    // Build 8 — the five layout choices also live in main
+                    // Settings (they stay in the reader ••• menu and the
+                    // reader settings sheet too; this is an extra place,
+                    // not a move). Uses the existing displayMode setting.
+                    Picker(settings.language.displayModeLabel, selection: $settings.displayMode) {
+                        ForEach(DisplayMode.allCases, id: \.self) { mode in
+                            Text(mode.localizedTitle(language: settings.language)).tag(mode)
+                        }
+                    }
                     Toggle(settings.language.autoScrollLabel, isOn: $settings.autoScrollOnAudioSync)
                     Toggle(settings.language.hidePlayerBarLabel, isOn: $settings.hidePlayerBar)
+                    // Build 8 — keep the screen on during recitation /
+                    // reading; applied by AudioService / ReaderScreen.
+                    Toggle(settings.language.keepScreenOnLabel, isOn: $settings.keepScreenOn)
                 }
 
                 Section(settings.language.languageSection) {
@@ -32,6 +44,7 @@ struct SettingsScreen: View {
                         Text(settings.language.themeSystemLabel).tag(AppThemeMode.system)
                         Text(settings.language.themeLightLabel).tag(AppThemeMode.light)
                         Text(settings.language.themeDarkLabel).tag(AppThemeMode.dark)
+                        Text(settings.language.themeEmeraldBlackLabel).tag(AppThemeMode.emeraldBlack)
                     }
                 }
 
@@ -46,6 +59,22 @@ struct SettingsScreen: View {
                             }.tag(edition)
                         }
                     }
+                    }
+                }
+
+                // Build 8 — English-only setting: Mufti Taqi Usmani is the
+                // default; the other editions come from AlQuran Cloud.
+                // Hidden when the interface is not English.
+                if settings.language == .english {
+                    Section(settings.language.englishEditionSection) {
+                        Picker(settings.language.editionLabel, selection: $settings.englishEdition) {
+                            ForEach(EnglishEdition.allCases) { edition in
+                                VStack(alignment: .leading) {
+                                    Text(edition.title)
+                                    Text(edition.subtitle).font(.caption).foregroundStyle(.secondary)
+                                }.tag(edition)
+                            }
+                        }
                     }
                 }
 
@@ -141,6 +170,13 @@ struct SettingsScreen: View {
                             Text(reminderStatus).font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    // Build 8 — daily reminder test: fires the same reminder notification
+                    // immediately. Time (dailyReminderHour/Minute) and portion always have
+                    // values (defaults 7:00 / half juz), so the toggle is the gating condition.
+                    Button("Send test notification") {
+                        Task { await ReminderScheduler.shared.sendTestNotification(settings: settings) }
+                    }
+                    .disabled(!settings.dailyReminderEnabled)
                 }
 
                 Section(settings.language.prayerSection) {
@@ -180,7 +216,7 @@ struct SettingsScreen: View {
                     HStack {
                         Text(settings.language.versionLabel)
                         Spacer()
-                        Text("1.0 (7)")
+                        Text("1.0 (8)")
                             .foregroundStyle(.secondary)
                     }
                     Text(settings.language.aboutText)

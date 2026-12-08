@@ -12,10 +12,14 @@ final class AppSettings: ObservableObject {
     @Published var language: AppLanguage = .korean {
         didSet {
             defaults.set(language.rawValue, forKey: "app_language")
-            // A saved Korean-only choice must not survive a switch to
-            // Urdu/English (and vice versa): reset it to the default.
+            // A saved voice must not survive a switch to a language that
+            // does not offer it (and vice versa): reset it to that
+            // language's default. Build 8 — the reset target is the
+            // language default, not .device: resetting to .device would
+            // be indistinguishable from an explicit TTS pick and would
+            // silently lose the Shamshad default on a round trip.
             if !language.availableTranslationVoices.contains(translationVoice) {
-                translationVoice = .device
+                translationVoice = language.defaultTranslationVoice
             }
             if !language.availableRecitationModes.contains(recitationMode) {
                 recitationMode = .bilingualVerseSync
@@ -49,6 +53,11 @@ final class AppSettings: ObservableObject {
     @Published var koreanEdition: KoreanEdition = .rowwad {
         didSet { defaults.set(koreanEdition.rawValue, forKey: "korean_edition") }
     }
+    /// Build 8 — English translation edition (default Mufti Taqi Usmani).
+    /// Same storage pattern as koreanEdition above.
+    @Published var englishEdition: EnglishEdition = .taqiUsmani {
+        didSet { defaults.set(englishEdition.rawValue, forKey: "english_edition") }
+    }
     @Published var playbackSpeed: Double = 1.0 { // 0.5–2.0, default 1.0
         didSet { defaults.set(playbackSpeed, forKey: "playback_speed") }
     }
@@ -66,10 +75,20 @@ final class AppSettings: ObservableObject {
     @Published var quranReciter: QuranReciter = .shatri {
         didSet { defaults.set(quranReciter.rawValue, forKey: "quran_reciter") }
     }
-    @Published var translationVoice: TranslationVoice = .device {
+    /// Build 8 — default is Shamshad Ali Khan (Urdu): voiceForTranslation
+    /// resolves every other language from its own default, and an
+    /// explicit .device pick is honored as TTS, so .device in storage
+    /// now means "user chose TTS". Only fresh installs get this default;
+    /// saved values in UserDefaults are untouched.
+    @Published var translationVoice: TranslationVoice = .urduShamshad {
         didSet { defaults.set(translationVoice.rawValue, forKey: "translation_voice") }
     }
-    @Published var recitationMode: RecitationMode = .bilingualVerseSync {
+    /// Default is Shatri (Arabic) + Korean (R2 ayah audio) — the paired
+    /// mode (build 8). Only fresh installs get this: saved values in
+    /// UserDefaults are untouched, and the language didSet above resets
+    /// it to .bilingualVerseSync for non-Korean interfaces, where the
+    /// Korean-only modes are not offered.
+    @Published var recitationMode: RecitationMode = .shatriKoreanVerseSync {
         didSet { defaults.set(recitationMode.rawValue, forKey: "recitation_mode") }
     }
     @Published var autoScrollOnAudioSync: Bool = true {
@@ -80,6 +99,12 @@ final class AppSettings: ObservableObject {
     /// bar, or by turning this off in Settings / the reader sheet.
     @Published var hidePlayerBar: Bool = false {
         didSet { defaults.set(hidePlayerBar, forKey: "hide_player_bar") }
+    }
+    /// Build 8 — keep the screen on during recitation / reading (main
+    /// Settings toggle, default off). Applied by AudioService while
+    /// playback is active and by ReaderScreen while reading.
+    @Published var keepScreenOn: Bool = false {
+        didSet { defaults.set(keepScreenOn, forKey: "keep_screen_on") }
     }
     /// Hifz repeat: which stretch repeats, and how many times (0 = loop
     /// forever until stopped). See RepeatScope in Models.swift.
@@ -135,7 +160,17 @@ final class AppSettings: ObservableObject {
     private let defaults = UserDefaults.standard
 
     private init() {
-        if let raw = defaults.string(forKey: "app_language") { language = AppLanguage.from(code: raw) }
+        if let raw = defaults.string(forKey: "app_language") {
+            language = AppLanguage.from(code: raw)
+        } else {
+            // Build 8 — first launch, no language saved yet: take the
+            // first supported language from the iPhone's preferred-
+            // language list (Locale.preferredLanguages); English when
+            // none of the six is in the list. Once the user picks a
+            // language in-app, language's didSet saves it and this
+            // branch never runs again, so the saved choice stays.
+            language = AppLanguage.fromPreferredLanguages(Locale.preferredLanguages)
+        }
         if let raw = defaults.string(forKey: "display_mode"), let m = DisplayMode(rawValue: raw) { displayMode = m }
         if defaults.object(forKey: "arabic_font_sp") != nil { arabicFontSize = min(max(defaults.double(forKey: "arabic_font_sp"), 20), 40) }
         if defaults.object(forKey: "korean_font_sp") != nil { koreanFontSize = min(max(defaults.double(forKey: "korean_font_sp"), 13), 22) }
@@ -145,6 +180,7 @@ final class AppSettings: ObservableObject {
         if defaults.object(forKey: "spanish_font_sp") != nil { spanishFontSize = min(max(defaults.double(forKey: "spanish_font_sp"), 13), 22) }
         if defaults.object(forKey: "bengali_font_sp") != nil { bengaliFontSize = min(max(defaults.double(forKey: "bengali_font_sp"), 13), 22) }
         if let raw = defaults.string(forKey: "korean_edition") { koreanEdition = KoreanEdition.from(key: raw) }
+        if let raw = defaults.string(forKey: "english_edition") { englishEdition = EnglishEdition.from(key: raw) }
         if defaults.object(forKey: "playback_speed") != nil { playbackSpeed = min(max(defaults.double(forKey: "playback_speed"), 0.5), 2.0) }
         if let raw = defaults.string(forKey: "app_theme_mode"), let m = AppThemeMode(rawValue: raw) { themeMode = m }
         if defaults.object(forKey: "show_footnotes") != nil { showFootnotes = defaults.bool(forKey: "show_footnotes") }
@@ -157,6 +193,7 @@ final class AppSettings: ObservableObject {
         }
         if defaults.object(forKey: "auto_scroll_audio_sync") != nil { autoScrollOnAudioSync = defaults.bool(forKey: "auto_scroll_audio_sync") }
         if defaults.object(forKey: "hide_player_bar") != nil { hidePlayerBar = defaults.bool(forKey: "hide_player_bar") }
+        if defaults.object(forKey: "keep_screen_on") != nil { keepScreenOn = defaults.bool(forKey: "keep_screen_on") }
         if let raw = defaults.string(forKey: "repeat_scope"), let s = RepeatScope(rawValue: raw) { repeatScope = s }
         if defaults.object(forKey: "repeat_times") != nil { repeatTimes = max(0, defaults.integer(forKey: "repeat_times")) }
         if defaults.object(forKey: "sleep_timer_minutes") != nil { sleepTimerMinutes = max(0, defaults.integer(forKey: "sleep_timer_minutes")) }
@@ -171,6 +208,14 @@ final class AppSettings: ObservableObject {
         if let raw = defaults.string(forKey: "daily_reminder_portion"), let p = ReminderPortion(rawValue: raw) { dailyReminderPortion = p }
         if defaults.object(forKey: "last_surah") != nil { lastSurahNumber = max(1, min(114, defaults.integer(forKey: "last_surah"))) }
         if defaults.object(forKey: "last_ayah") != nil { lastAyahNumber = max(1, defaults.integer(forKey: "last_ayah")) }
+        // Build 8 — property observers do not fire inside init, so the
+        // language didSet above cannot fix a voice the current language
+        // does not offer. Fresh installs default to .urduShamshad, which
+        // Korean does not offer — without this the voice Pickers would
+        // show no selection until the user taps a voice.
+        if !language.availableTranslationVoices.contains(translationVoice) {
+            translationVoice = language.defaultTranslationVoice
+        }
     }
 
     func markReading(surah: Int, ayah: Int) {

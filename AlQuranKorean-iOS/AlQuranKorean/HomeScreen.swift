@@ -6,6 +6,8 @@ import SwiftUI
 
 struct HomeScreen: View {
     @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var bookmarks: BookmarkStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var searchText = ""
     @State private var filter: RevelationType? = nil
     @State private var selectedSurah: SurahInfo?
@@ -13,6 +15,13 @@ struct HomeScreen: View {
     /// should land on (1 for a plain surah tap, the juz start otherwise).
     @State private var showJuzzPicker = false
     @State private var jumpAyah = 1
+    /// Build 8 — Siri playback flags, set by consumeSiriRequests()
+    /// just before opening the reader and passed into ReaderScreen.
+    /// A manual tap resets all three (see openReader), so a Siri
+    /// autoplay can never leak into a later tap.
+    @State private var siriAutoplay = false
+    @State private var siriModeOverride: RecitationMode?
+    @State private var siriReciterOverride: QuranReciter?
 
     private var filteredSurahs: [SurahInfo] {
         var list = SurahCatalog.allSurahs
@@ -38,8 +47,7 @@ struct HomeScreen: View {
                 juzzJumpButton
                 List(filteredSurahs) { surah in
                     Button {
-                        jumpAyah = 1
-                        selectedSurah = surah
+                        openReader(surah: surah, ayah: 1)
                     } label: {
                         SurahRow(surah: surah, language: settings.language)
                     }
@@ -51,22 +59,33 @@ struct HomeScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: settings.language.searchPrompt)
             .navigationDestination(item: $selectedSurah) { surah in
-                ReaderScreen(surah: surah, startAyah: jumpAyah)
+                ReaderScreen(surah: surah, startAyah: jumpAyah, autoplay: siriAutoplay, modeOverride: siriModeOverride, reciterOverride: siriReciterOverride)
             }
             .sheet(isPresented: $showJuzzPicker) {
                 JuzzPickerSheet(
                     title: juzzPickerTitle,
                     name: { juz in juzzDisplayName(juz) },
                     onSelect: { juz in
-                        if let start = SurahCatalog.juzStart(juz: juz) {
-                            jumpAyah = start.ayah
-                            selectedSurah = SurahCatalog.surah(number: start.surah)
+                        if let start = SurahCatalog.juzStart(juz: juz),
+                           let surah = SurahCatalog.surah(number: start.surah) {
+                            openReader(surah: surah, ayah: start.ayah)
                         }
                         showJuzzPicker = false
                     }
                 )
             }
-            .onAppear { openSiriRequestedSurahIfAny() }
+            .onAppear { consumeSiriRequests() }
+            // Build 8 — the Siri check used to run only in .onAppear, so
+            // when the app was already open on HomeScreen the intent's
+            // stored number sat unread until the user navigated away and
+            // back. scenePhase .active fires on every return to the
+            // foreground — including after the Siri overlay dismisses —
+            // so a request is consumed whenever the app comes forward.
+            // consumeSiriRequests() removes each key after use, so a
+            // second firing is always a no-op.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { consumeSiriRequests() }
+            }
         }
     }
 
@@ -118,22 +137,26 @@ struct HomeScreen: View {
         Group {
             if let surah = SurahCatalog.surah(number: settings.lastSurahNumber) {
                 Button {
-                    jumpAyah = settings.lastAyahNumber
-                    selectedSurah = surah
+                    openReader(surah: surah, ayah: settings.lastAyahNumber)
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "play.circle.fill")
                             .font(.body)
-                            .foregroundStyle(Color.emerald)
+                            .foregroundStyle(Color.gold)
                         Text("\(settings.language.continueReading): \(surah.localizedTitle(language: settings.language)) \(surah.number):\(settings.lastAyahNumber)")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.themeMode.textColor)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer()
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Color.emerald.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                    // Build 8 — one solid theme colour with a subtle gold
+                    // line (not multicoloured): the theme's surface over a
+                    // thin gold border.
+                    .background(settings.themeMode.surfaceColor, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gold.opacity(0.5), lineWidth: 1))
                     .padding(.horizontal)
                     .padding(.top, 4)
                 }
@@ -214,15 +237,145 @@ struct HomeScreen: View {
         }
     }
 
-    /// Build 5 — Siri shortcut: the PlaySurahIntent stores the requested
+    /// Build 8 — single place that opens the reader: a manual tap
+    /// passes autoplay false and no overrides (the defaults), a Siri
+    /// request passes autoplay true plus whatever it asked for. All
+    /// four @State values are set before selectedSurah, so the
+    /// navigationDestination closure reads them together — the same
+    /// ordering the old code already relied on for jumpAyah.
+    private func openReader(surah: SurahInfo, ayah: Int, autoplay: Bool = false, mode: RecitationMode? = nil, reciter: QuranReciter? = nil) {
+        jumpAyah = ayah
+        siriAutoplay = autoplay
+        siriModeOverride = mode
+        siriReciterOverride = reciter
+        selectedSurah = surah
+    }
+
+    /// Build 8 — consumes every pending Siri request, once each (every
+    /// key is removed after use). Called from .onAppear and whenever the
+    /// scene becomes active, so it also runs when the app was already
+    /// open on HomeScreen when Siri ran. One-shot actions are handled
+    /// first; a surah request opens (and autoplays) the reader.
+    private func consumeSiriRequests() {
+        let defaults = UserDefaults.standard
+        if let action = defaults.string(forKey: "siri_action") {
+            defaults.removeObject(forKey: "siri_action")
+            handleSiriAction(action)
+            // resume / repeat open the reader themselves; the in-place
+            // actions (sleep, font, bookmark) fall through so a surah
+            // request queued behind them is still honoured.
+            if action == "resume" || action == "repeat_last_ayah" { return }
+        }
+        openSiriRequestedSurahIfAny()
+    }
+
+    /// Build 8 — the one-shot Siri actions (ResumeLastPositionIntent,
+    /// SleepTimerIntent, RepeatLastAyahIntent, AdjustFontSizeIntent,
+    /// BookmarkCurrentAyahIntent). Each uses the app's existing
+    /// state/APIs; no new storage is invented.
+    private func handleSiriAction(_ action: String) {
+        let defaults = UserDefaults.standard
+        switch action {
+        case "resume":
+            // Last-read position (AppSettings.lastSurahNumber /
+            // lastAyahNumber), opened with autoplay.
+            if let surah = SurahCatalog.surah(number: settings.lastSurahNumber) {
+                openReader(surah: surah, ayah: settings.lastAyahNumber, autoplay: true)
+            }
+        case "repeat_last_ayah":
+            // The existing Hifz repeat scope (.oneAyah, same setting
+            // the three-dots menu changes) plus autoplay from the
+            // last-read ayah. The scope stays as left, like a manual
+            // menu change.
+            settings.repeatScope = .oneAyah
+            if let surah = SurahCatalog.surah(number: settings.lastSurahNumber) {
+                openReader(surah: surah, ayah: settings.lastAyahNumber, autoplay: true)
+            }
+        case "sleep_timer":
+            // The existing timer (AudioService.setSleepTimer) and the
+            // existing setting, so the menu shows the same value.
+            let minutes = defaults.integer(forKey: "siri_sleep_minutes")
+            defaults.removeObject(forKey: "siri_sleep_minutes")
+            guard minutes > 0 else { return }
+            settings.sleepTimerMinutes = minutes
+            AudioService.shared.setSleepTimer(minutes: minutes)
+        case "font_size":
+            let direction = defaults.string(forKey: "siri_font_direction") ?? "bigger"
+            defaults.removeObject(forKey: "siri_font_direction")
+            adjustFontSize(direction == "smaller" ? -1 : 1)
+        case "bookmark":
+            bookmarkCurrentAyahByVoice()
+        default:
+            break
+        }
+    }
+
+    /// Build 8 — "make the font bigger" (or smaller): Arabic +2pt and
+    /// the current interface language's translation font +1pt per step,
+    /// clamped to the same ranges as the reader settings sliders
+    /// (Arabic 20–40, Urdu 14–26, the rest 13–22). The reader
+    /// re-renders from settings, so this works while reading too.
+    private func adjustFontSize(_ direction: Int) {
+        settings.arabicFontSize = min(max(settings.arabicFontSize + Double(direction * 2), 20), 40)
+        let step = Double(direction)
+        switch settings.language {
+        case .korean: settings.koreanFontSize = min(max(settings.koreanFontSize + step, 13), 22)
+        case .urdu: settings.urduFontSize = min(max(settings.urduFontSize + step, 14), 26)
+        case .english: settings.englishFontSize = min(max(settings.englishFontSize + step, 13), 22)
+        case .hindi: settings.hindiFontSize = min(max(settings.hindiFontSize + step, 13), 22)
+        case .spanish: settings.spanishFontSize = min(max(settings.spanishFontSize + step, 13), 22)
+        case .bengali: settings.bengaliFontSize = min(max(settings.bengaliFontSize + step, 13), 22)
+        }
+    }
+
+    /// Build 8 — "bookmark this ayah": the ayah that is playing, or the
+    /// last-read ayah when nothing is playing. Only adds — if the ayah
+    /// is already bookmarked, saying it again must not remove it, so
+    /// the toggle is guarded by isBookmarked. The Arabic text comes
+    /// from QuranApiService (the reader's ayah list is not visible from
+    /// HomeScreen); a failed fetch still saves the reference, with an
+    /// empty text, rather than dropping the bookmark.
+    private func bookmarkCurrentAyahByVoice() {
+        Task {
+            let audio = AudioService.shared
+            let surahNumber = audio.currentSurah ?? settings.lastSurahNumber
+            let ayahNumber = audio.currentAyah ?? settings.lastAyahNumber
+            guard let info = SurahCatalog.surah(number: surahNumber) else { return }
+            let ayah = min(max(ayahNumber, 1), info.ayahCount)
+            guard !bookmarks.isBookmarked(surah: surahNumber, ayah: ayah) else { return }
+            let arabic = (try? await QuranApiService.shared.fetchUthmaniArabic(surahNumber: surahNumber))?[ayah] ?? ""
+            await MainActor.run {
+                bookmarks.toggle(surah: surahNumber, ayah: ayah, arabicText: arabic)
+            }
+        }
+    }
+
+    /// Build 8 — Siri shortcut: the PlaySurahIntent stores the requested
     /// surah in UserDefaults and opens the app; HomeScreen consumes it
     /// once (key removed after use) and opens that surah.
+    /// Also consumes the ayah (default 1), the autoplay flag
+    /// and the reciter/mode overrides, and opens the reader with them.
     private func openSiriRequestedSurahIfAny() {
-        guard let number = UserDefaults.standard.object(forKey: "siri_requested_surah") as? Int else { return }
-        UserDefaults.standard.removeObject(forKey: "siri_requested_surah")
+        let defaults = UserDefaults.standard
+        guard let number = defaults.object(forKey: "siri_requested_surah") as? Int else { return }
+        defaults.removeObject(forKey: "siri_requested_surah")
+        let ayah = defaults.integer(forKey: "siri_requested_ayah")
+        defaults.removeObject(forKey: "siri_requested_ayah")
+        let autoplay = defaults.bool(forKey: "siri_autoplay")
+        defaults.removeObject(forKey: "siri_autoplay")
+        var mode: RecitationMode?
+        if let raw = defaults.string(forKey: "siri_recitation_mode") {
+            mode = RecitationMode(rawValue: raw)
+        }
+        defaults.removeObject(forKey: "siri_recitation_mode")
+        var reciter: QuranReciter?
+        if let raw = defaults.string(forKey: "siri_reciter") {
+            reciter = QuranReciter(rawValue: raw)
+        }
+        defaults.removeObject(forKey: "siri_reciter")
         guard (1...114).contains(number), let surah = SurahCatalog.surah(number: number) else { return }
-        jumpAyah = 1
-        selectedSurah = surah
+        let clampedAyah = min(max(ayah == 0 ? 1 : ayah, 1), surah.ayahCount)
+        openReader(surah: surah, ayah: clampedAyah, autoplay: autoplay, mode: mode, reciter: reciter)
     }
 }
 
@@ -250,13 +403,10 @@ struct SurahRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            ZStack {
-                Image(systemName: "seal.fill")
-                    .font(.system(size: 32))
-                    .foregroundStyle(Color.emerald.opacity(0.25))
-                Text("\(surah.number)")
-                    .font(.caption.weight(.bold))
-            }
+            // Build 8 — every surah number sits in the same eight-pointed
+            // (rub el hizb) gold star; one shared component, so badges
+            // 1–114 all look exactly alike.
+            SurahNumberStar(number: surah.number)
             VStack(alignment: .leading, spacing: 2) {
                 Text(surah.localizedTitle(language: language))
                     .font(.headline)
@@ -276,7 +426,33 @@ struct SurahRow: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .environment(\.layoutDirection, .rightToLeft)
         }
-        .padding(.vertical, 2)
+        // Build 8 — a little breathing space between rows.
+        .padding(.vertical, 6)
+    }
+}
+
+/// Build 8 — one identical eight-pointed (rub el hizb) gold star badge
+/// for every surah number: two squares, one rotated 45°, whose union is
+/// the eight-pointed star, with the number in white on top. A single
+/// shared component, so all 114 badges look exactly alike (no badge
+/// may drift the way mockup badge 1 did).
+struct SurahNumberStar: View {
+    let number: Int
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(Color.gold)
+                .frame(width: 32, height: 32)
+            RoundedRectangle(cornerRadius: 2)
+                .fill(Color.gold)
+                .frame(width: 32, height: 32)
+                .rotationEffect(.degrees(45))
+            Text("\(number)")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: 38, height: 38)
     }
 }
 

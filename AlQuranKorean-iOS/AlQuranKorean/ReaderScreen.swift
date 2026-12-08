@@ -8,6 +8,13 @@ import SwiftUI
 struct ReaderScreen: View {
     let surah: SurahInfo
     var startAyah: Int = 1
+    /// Build 8 — Siri autoplay hook (set only by HomeScreen's Siri
+    /// path; every other caller leaves the defaults, so nothing else
+    /// changes). autoplay starts recitation once the ayahs have loaded;
+    /// modeOverride / reciterOverride apply to that playback only.
+    var autoplay: Bool = false
+    var modeOverride: RecitationMode? = nil
+    var reciterOverride: QuranReciter? = nil
 
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var audio: AudioService
@@ -20,12 +27,12 @@ struct ReaderScreen: View {
     @State private var highlightedAyah: Int?
     @State private var isFullScreen = false
     @State private var shareAyah: AyahItem?
-    /// Build 2 — transient player-bar visibility: the bar auto-hides 3 s
+    /// Build 2 — transient player-bar visibility: the bar auto-hides 4 s
     /// after it appears or after the last interaction with it, and
     /// reappears when the user taps anywhere on the screen. Not persisted;
     /// the Settings "Hide bottom player bar" toggle still hides it fully.
     @State private var barAutoHidden = false
-    /// Bumped to restart the 3 s auto-hide timer.
+    /// Bumped to restart the 4 s auto-hide timer.
     @State private var barTimerToken = 0
     /// Build 5 — transliteration line and word-by-word data for this
     /// surah, fetched once per surah and refetched on language change.
@@ -36,8 +43,17 @@ struct ReaderScreen: View {
     /// stop/restart, which is what drew the ayah cards on top of each
     /// other. Keeping the Task lets each new scroll cancel the last one.
     @State private var scrollTask: Task<Void, Never>?
+    /// Build 8 — Siri autoplay bookkeeping: autoplay must fire once
+    /// (load() re-runs on a language change); siriSavedReciter holds
+    /// the Settings reciter while a Siri reciter override is in force,
+    /// so it can be restored when playback stops.
+    @State private var siriAutoplayDone = false
+    @State private var siriSavedReciter: QuranReciter?
+    @State private var siriOverridesUsed = false
     /// Build 5 — sheets.
     @State private var tafsirAyah: AyahItem?
+    /// Build 8 (D1) — the footnote whose popup is open (tap a number).
+    @State private var footnoteNote: Footnote?
     @State private var wordByWordAyah: AyahItem?
     @State private var showTajweedGuide = false
     /// Build 5 — offline download of this surah for the current reciter.
@@ -71,14 +87,16 @@ struct ReaderScreen: View {
                                 AyahCard(
                                     ayah: ayah,
                                     surah: surah,
-                                    transliteration: transliteration[ayah.ayahNumber] ?? "",
+                                    transliteration: ayah.transliteration(for: settings.language, romanTransliteration: transliteration[ayah.ayahNumber] ?? ""),
                                     isHighlighted: highlightedAyah == ayah.ayahNumber || audio.currentAyah == ayah.ayahNumber,
                                     isBookmarked: bookmarks.isBookmarked(surah: surah.number, ayah: ayah.ayahNumber),
                                     onBookmark: { bookmarks.toggle(surah: surah.number, ayah: ayah.ayahNumber, arabicText: ayah.arabicUthmani) },
                                     onPlayFromHere: { Task { await startPlayback(from: ayah.ayahNumber) } },
                                     onShare: { shareAyah = ayah },
                                     onTafsir: settings.language == .korean ? nil : { tafsirAyah = ayah },
-                                    onWordTap: wordByWordAvailable ? { wordByWordAyah = ayah } : nil
+                                    onFootnoteTap: { note in footnoteNote = note },
+                                    onWordTap: wordByWordAvailable ? { wordByWordAyah = ayah } : nil,
+                                    isFullScreen: isFullScreen
                                 )
                                 .id(ayah.ayahNumber)
                                 .padding(.horizontal)
@@ -166,70 +184,13 @@ struct ReaderScreen: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Section(settings.language.displayModeLabel) {
-                        Picker(settings.language.displayModeLabel, selection: $settings.displayMode) {
-                            ForEach(DisplayMode.allCases, id: \.self) { mode in
-                                Text(mode.localizedTitle(language: settings.language)).tag(mode)
-                            }
-                        }
-                    }
-                    Section(settings.language.recitationSection) {
-                        Picker(settings.language.modeLabel, selection: $settings.recitationMode) {
-                            ForEach(settings.language.availableRecitationModes) { mode in
-                                Text(mode.localizedTitle(language: settings.language)).tag(mode)
-                            }
-                        }
-                        Picker(settings.language.arabicReciterLabel, selection: $settings.quranReciter) {
-                            ForEach(QuranReciter.allCases) { reciter in
-                                Text(reciter.title).tag(reciter)
-                            }
-                        }
-                        Picker(settings.language.translationVoiceLabel, selection: $settings.translationVoice) {
-                            ForEach(settings.language.availableTranslationVoices) { voice in
-                                Text(voice.localizedLabel(language: settings.language)).tag(voice)
-                            }
-                        }
-                    }
-                    Section(settings.language.repeatLabel) {
-                        Picker(settings.language.repeatLabel, selection: $settings.repeatScope) {
-                            ForEach(RepeatScope.allCases) { scope in
-                                Text(scope.localizedTitle(language: settings.language)).tag(scope)
-                            }
-                        }
-                        if settings.repeatScope != .off {
-                            Picker(settings.language.repeatTimesLabel, selection: $settings.repeatTimes) {
-                                ForEach([1, 2, 3, 5, 10, 0], id: \.self) { times in
-                                    Text(times == 0 ? "∞" : "×\(times)").tag(times)
-                                }
-                            }
-                        }
-                        Picker(settings.language.sleepTimerLabel, selection: $settings.sleepTimerMinutes) {
-                            ForEach([0, 5, 10, 15, 30, 60], id: \.self) { minutes in
-                                Text(minutes == 0 ? settings.language.offLabel : "\(minutes) \(settings.language.minuteShortLabel)").tag(minutes)
-                            }
-                        }
-                        .onChange(of: settings.sleepTimerMinutes) { _, newValue in
-                            audio.setSleepTimer(minutes: newValue)
-                        }
-                    }
-                    Section {
-                        Toggle(settings.language.autoScrollLabel, isOn: $settings.autoScrollOnAudioSync)
-                        Toggle(settings.language.hidePlayerBarLabel, isOn: $settings.hidePlayerBar)
-                        Picker(settings.language.speedLabel, selection: $settings.playbackSpeed) {
-                            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { speed in
-                                Text("\(speed, specifier: "%.2g")×").tag(speed)
-                            }
-                        }
-                        .onChange(of: settings.playbackSpeed) { _, newValue in
-                            audio.playbackSpeed = newValue
-                        }
-                    }
+                    readerMenuContent
                 } label: {
                     Image(systemName: "ellipsis")
                 }
             }
             // When the player bar is hidden (by the Settings toggle or by
-            // the 3 s auto-hide), this brings it back — so the reader is
+            // the 4 s auto-hide), this brings it back — so the reader is
             // never stuck without playback controls.
             if settings.hidePlayerBar || barAutoHidden {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -246,9 +207,17 @@ struct ReaderScreen: View {
             Text(downloadError ?? "")
         }
         .overlay(alignment: .topTrailing) {
+            // Build 8 — fullscreen reading shows ONLY Quran + translation:
+            // no top bar, no player bar, no per-ayah buttons. This one
+            // small floating ••• button is the ONLY way out: it opens the
+            // same flat menu as the toolbar ••• (display / recitation /
+            // repeat / speed / sleep), with an Exit-fullscreen row at the
+            // top that brings the controls and the player bar back.
             if isFullScreen {
-                Button { isFullScreen.toggle() } label: {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                Menu {
+                    readerMenuContent
+                } label: {
+                    Image(systemName: "ellipsis")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(10)
@@ -278,6 +247,15 @@ struct ReaderScreen: View {
                 doneLabel: settings.language.doneLabel
             )
         }
+        // Build 8 (D1) — footnote popup. The text is fetched on tap, one
+        // small request per tap, never at surah load.
+        .sheet(item: $footnoteNote) { note in
+            FootnoteSheetView(
+                note: note,
+                title: "Footnote \(note.number)",
+                doneLabel: settings.language.doneLabel
+            )
+        }
         .sheet(item: $wordByWordAyah) { ayah in
             WordByWordSheetView(
                 ayah: ayah,
@@ -291,19 +269,31 @@ struct ReaderScreen: View {
             TajweedGuideView()
         }
         .task(id: settings.language) { await load() }
+        // Build 8 (D1) — a new English edition applies on the open surah
+        // too, not only on the next surah opened. Reuses load()'s
+        // first-load guard, so the reader keeps its text on screen while
+        // refetching.
+        .task(id: settings.englishEdition) { await load() }
         .task(id: barTimerToken) {
-            // Auto-hide the player bar 3 s after it appears or after the
+            // Auto-hide the player bar 4 s after it appears or after the
             // last interaction with it. Tapping anywhere on the screen (or
             // starting playback) shows it again and restarts this timer.
             guard isPlayerBarVisible else { return }
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
             if !Task.isCancelled { barAutoHidden = true }
         }
         .onChange(of: audio.isPlaying) { _, playing in
             if playing { showPlayerBar() }
         }
         .onChange(of: audio.currentSurah) { _, surah in
-            if surah != nil { showPlayerBar() }
+            if surah != nil {
+                showPlayerBar()
+            } else {
+                // Build 8 — playback fully stopped (Stop button, or the
+                // end of the surah): restore the Settings reciter that a
+                // Siri "with Abdul Basit" request temporarily replaced.
+                restoreSiriReciterIfAny()
+            }
         }
         .onChange(of: isFullScreen) { _, _ in restartBarTimer() }
         .onChange(of: settings.hidePlayerBar) { _, hidden in
@@ -312,6 +302,11 @@ struct ReaderScreen: View {
         .onChange(of: settings.showTransliteration) { _, on in
             if on { Task { await loadTransliterationIfNeeded() } }
         }
+        // Build 8 (C) — keep the screen on while reading when the main
+        // Settings toggle is on; cleared on leaving the reader.
+        // AudioService asserts the same flag while reciting.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = settings.keepScreenOn }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         // Build 7 — BarRevealTap removed: its high-priority gesture
         // swallowed the FIRST tap after the bar auto-hid, so tapping an
         // ayah's play button only revealed the bar instead of playing.
@@ -319,12 +314,12 @@ struct ReaderScreen: View {
     }
 
     /// The player bar, honouring the Settings toggle, full-screen mode,
-    /// and the 3 s auto-hide.
+    /// and the 4 s auto-hide.
     private var isPlayerBarVisible: Bool {
         !isFullScreen && !settings.hidePlayerBar && !barAutoHidden
     }
 
-    /// Show the bar and restart the 3 s auto-hide timer.
+    /// Show the bar and restart the 4 s auto-hide timer.
     private func showPlayerBar() {
         barAutoHidden = false
         barTimerToken += 1
@@ -333,6 +328,152 @@ struct ReaderScreen: View {
     /// Restart the auto-hide timer (call on any interaction with the bar).
     private func restartBarTimer() {
         if isPlayerBarVisible { barTimerToken += 1 }
+    }
+
+    // MARK: - Build 8 — flat ••• menu
+
+    /// The flat ••• menu, shared by the toolbar ••• button and the
+    /// floating fullscreen ••• button: direct rows with a ✓ on the
+    /// selected value, NO nested Picker submenus. It holds display mode,
+    /// recitation mode, repeat, speed and sleep timer. Reciter,
+    /// translation voice, toggles and font sizes live ONLY in the
+    /// settings sheet. In fullscreen the menu also carries the Exit
+    /// fullscreen and Reader-settings rows, since the top bar is hidden.
+    @ViewBuilder
+    private var readerMenuContent: some View {
+        if isFullScreen {
+            Button { exitFullScreen() } label: {
+                Label(exitFullScreenLabel, systemImage: "arrow.down.right.and.arrow.up.left")
+            }
+            Button { showSettingsSheet = true } label: {
+                Label(settings.language.readerSettingsTitle, systemImage: "textformat.size")
+            }
+        }
+        Section(settings.language.displayModeLabel) {
+            ForEach(DisplayMode.allCases, id: \.self) { mode in
+                checkmarkRow(
+                    title: mode.localizedTitle(language: settings.language),
+                    isSelected: settings.displayMode == mode
+                ) { settings.displayMode = mode }
+            }
+        }
+        Section(settings.language.recitationSection) {
+            ForEach(settings.language.availableRecitationModes) { mode in
+                checkmarkRow(
+                    title: mode.localizedTitle(language: settings.language),
+                    isSelected: settings.recitationMode == mode
+                ) { settings.recitationMode = mode }
+            }
+        }
+        // Coordinator (merge-time restore): build 7's menu also held the
+        // reciter and translation-voice pickers, and the reader settings
+        // sheet has neither — dropping them here would have removed the
+        // only way to change them while reading. They stay as flat rows
+        // (same shape as the mode rows above); main Settings has them too.
+        Section(settings.language.arabicReciterLabel) {
+            ForEach(QuranReciter.allCases) { reciter in
+                checkmarkRow(
+                    title: reciter.title,
+                    isSelected: settings.quranReciter == reciter
+                ) { settings.quranReciter = reciter }
+            }
+        }
+        Section(settings.language.translationVoiceLabel) {
+            ForEach(settings.language.availableTranslationVoices) { voice in
+                checkmarkRow(
+                    title: voice.localizedLabel(language: settings.language),
+                    isSelected: settings.translationVoice == voice
+                ) { settings.translationVoice = voice }
+            }
+        }
+        Section(settings.language.repeatLabel) {
+            // Repeat lives ONLY in this menu (no repeat control in the
+            // settings sheet or main Settings), so Off is a row here too.
+            checkmarkRow(title: settings.language.offLabel, isSelected: settings.repeatScope == .off) {
+                settings.repeatScope = .off
+            }
+            ForEach([1, 2, 3, 4, 0], id: \.self) { times in
+                checkmarkRow(
+                    title: times == 0 ? "∞" : "×\(times)",
+                    isSelected: settings.repeatScope == .oneAyah && settings.repeatTimes == times
+                ) {
+                    // A count means "repeat this ayah N times";
+                    // repeatTimes 0 is loop-forever (AudioService).
+                    settings.repeatScope = .oneAyah
+                    settings.repeatTimes = times
+                }
+            }
+            // Coordinator (merge-time restore): build 7's menu also offered
+            // "repeat from here" and "repeat whole surah" scopes, and no
+            // other screen sets them — dropping them would have made two
+            // working AudioService scopes unreachable. They keep the
+            // current count (AudioService honours repeatTimes for them too).
+            checkmarkRow(
+                title: RepeatScope.fromHere.localizedTitle(language: settings.language),
+                isSelected: settings.repeatScope == .fromHere
+            ) { settings.repeatScope = .fromHere }
+            checkmarkRow(
+                title: RepeatScope.wholeSurah.localizedTitle(language: settings.language),
+                isSelected: settings.repeatScope == .wholeSurah
+            ) { settings.repeatScope = .wholeSurah }
+        }
+        Section(settings.language.speedLabel) {
+            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { speed in
+                checkmarkRow(
+                    title: "\(speed, specifier: "%.2g")×",
+                    isSelected: settings.playbackSpeed == speed
+                ) {
+                    settings.playbackSpeed = speed
+                    audio.playbackSpeed = speed
+                }
+            }
+        }
+        Section(settings.language.sleepTimerLabel) {
+            ForEach([0, 5, 10, 15, 30, 60], id: \.self) { minutes in
+                checkmarkRow(
+                    title: minutes == 0 ? settings.language.offLabel : "\(minutes) \(settings.language.minuteShortLabel)",
+                    isSelected: settings.sleepTimerMinutes == minutes
+                ) {
+                    settings.sleepTimerMinutes = minutes
+                    audio.setSleepTimer(minutes: minutes)
+                }
+            }
+        }
+    }
+
+    /// One flat menu row: the title with a ✓ at the trailing edge when
+    /// it is the selected value.
+    private func checkmarkRow(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
+    }
+
+    /// Leave fullscreen reading: the top bar, the per-ayah buttons and
+    /// the player bar come back. The floating ••• button is the only
+    /// way out.
+    private func exitFullScreen() {
+        isFullScreen = false
+        showPlayerBar()
+    }
+
+    /// "Exit fullscreen" — drafted inline like the download labels
+    /// (no label-table wording exists for it).
+    private var exitFullScreenLabel: String {
+        switch settings.language {
+        case .korean: return "전체 화면 종료"
+        case .urdu: return "فل اسکرین بند کریں"
+        case .english: return "Exit fullscreen"
+        case .hindi: return "फ़ुलस्क्रीन बंद करें"
+        case .spanish: return "Salir de pantalla completa"
+        case .bengali: return "পূর্ণ পর্দা থেকে বের হন"
+        }
     }
 
     private func load() async {
@@ -353,12 +494,22 @@ struct ReaderScreen: View {
             ayahs = try await QuranApiService.shared.fetchSurah(
                 surahNumber: surah.number,
                 edition: settings.koreanEdition,
-                language: settings.language
+                language: settings.language,
+                englishEdition: settings.englishEdition
             )
             await loadTransliterationIfNeeded()
             await loadWordByWordIfNeeded()
         } catch {
             if firstLoad { loadError = error.localizedDescription }
+        }
+        // Build 8 — Siri autoplay: start recitation once, after the
+        // ayahs have loaded (startPlayback needs the list). A failed
+        // first load leaves siriAutoplayDone false, so the Retry button
+        // still autoplays; a language-change reload never replays it.
+        if autoplay && !siriAutoplayDone && !ayahs.isEmpty {
+            siriAutoplayDone = true
+            let start = startAyah
+            Task { await startPlayback(from: start, siriOverride: true) }
         }
         if firstLoad { isLoading = false }
     }
@@ -375,8 +526,10 @@ struct ReaderScreen: View {
 
     /// Fetch the Roman transliteration for this surah once, when the
     /// toggle is on. Best-effort: a failure just leaves the line hidden.
+    /// Build 8 (D2) — English only: Korean/Spanish/Hindi/Bengali use the
+    /// generated line now, so fetching Roman for them would be wasted.
     private func loadTransliterationIfNeeded() async {
-        guard settings.showTransliteration, transliteration.isEmpty else { return }
+        guard settings.showTransliteration, settings.language == .english, transliteration.isEmpty else { return }
         transliteration = (try? await QuranApiService.shared.fetchTransliteration(surahNumber: surah.number)) ?? [:]
     }
 
@@ -506,13 +659,53 @@ struct ReaderScreen: View {
         }
     }
 
-    private func startPlayback(from ayah: Int) async {
+    private func startPlayback(from ayah: Int, siriOverride: Bool = false) async {
         // Build 7 — highlight the tapped ayah BEFORE the intro plays, so
         // the reader is anchored to it from the first moment, not only
         // after the basmala finishes.
         highlightedAyah = ayah
         showPlayerBar()
-        await audio.playVerseSync(surah: surah.number, ayahs: ayahs, startAyah: ayah, mode: settings.recitationMode)
+        // Build 8 — Siri overrides apply to the Siri playback only.
+        // A manual tap first restores any Siri reciter that is still in
+        // force, so it never leaks into later playback; the mode
+        // override is a parameter of playVerseSync, so it needs no
+        // Settings change at all. The reciter has no such parameter —
+        // AudioService reads settings.quranReciter live — so it is set
+        // here and restored when playback stops (see the
+        // audio.currentSurah onChange above). If the app is force-quit
+        // mid-playback the override is left in Settings; the clean fix
+        // is a reciter parameter on playVerseSync (AudioService work).
+        let mode: RecitationMode
+        if siriOverride && !siriOverridesUsed {
+            siriOverridesUsed = true
+            if let reciter = reciterOverride, siriSavedReciter == nil {
+                siriSavedReciter = settings.quranReciter
+                settings.quranReciter = reciter
+            }
+            if reciterOverride != nil && modeOverride == nil && settings.recitationMode == .shatriKoreanVerseSync {
+                // Shatri + Korean fixes the Arabic to Shatri, so a
+                // "with Abdul Basit" request would silently still play
+                // Shatri. Fall back to the verse-sync mode that honours
+                // the reciter — only when no mode was explicitly asked
+                // for (an explicit Waheed/Saud mode always wins).
+                mode = .bilingualVerseSync
+            } else {
+                mode = modeOverride ?? settings.recitationMode
+            }
+        } else {
+            if !siriOverride { restoreSiriReciterIfAny() }
+            mode = settings.recitationMode
+        }
+        await audio.playVerseSync(surah: surah.number, ayahs: ayahs, startAyah: ayah, mode: mode)
+    }
+
+    /// Build 8 — put the Settings reciter back after a Siri override.
+    /// No-op when no override is in force.
+    private func restoreSiriReciterIfAny() {
+        if let saved = siriSavedReciter {
+            settings.quranReciter = saved
+            siriSavedReciter = nil
+        }
     }
 
     private var playbackBar: some View {
@@ -707,6 +900,52 @@ private struct TafsirSheetView: View {
     }
 }
 
+// MARK: - Footnote sheet (build 8, D1)
+
+/// Footnote popup, mirroring TafsirSheetView: the text is fetched on tap
+/// via Quran.com /v4/foot_notes/{id}. A failed fetch shows the same
+/// centred secondary empty state as the tafsir sheet ("Footnote
+/// unavailable" — no label-table string exists for it yet).
+private struct FootnoteSheetView: View {
+    let note: Footnote
+    let title: String
+    let doneLabel: String
+
+    @State private var footnoteText: String?
+    @State private var isLoading = true
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if isLoading {
+                    ProgressView().padding()
+                } else if let footnoteText {
+                    Text(footnoteText)
+                        .multilineTextAlignment(.leading)
+                        .padding()
+                } else {
+                    Text("Footnote unavailable")
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding()
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(doneLabel) { dismiss() }
+                }
+            }
+        }
+        .task {
+            footnoteText = await QuranApiService.shared.fetchFootnoteText(id: note.id)
+            isLoading = false
+        }
+    }
+}
+
 // MARK: - Word-by-word sheet (build 5)
 
 /// The tapped ayah's words with their translation and transliteration.
@@ -771,93 +1010,241 @@ struct AyahCard: View {
     var onShare: (() -> Void)? = nil
     /// Build 5 — nil for Korean (no tafsir source); otherwise opens the tafsir sheet.
     var onTafsir: (() -> Void)? = nil
+    /// Build 8 (D1) — footnote-number tap: opens the footnote popup.
+    /// Nil when footnotes are off or the ayah has none (no row renders).
+    var onFootnoteTap: ((Footnote) -> Void)? = nil
     /// Build 5 — nil for Korean/Spanish (no native word source); otherwise opens word-by-word.
     var onWordTap: (() -> Void)? = nil
+    /// Build 8 — fullscreen reading shows only Quran + translation, so
+    /// the per-ayah action row is hidden while fullscreen.
+    var isFullScreen: Bool = false
 
     @EnvironmentObject private var settings: AppSettings
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 10) {
-            HStack(spacing: 18) {
-                Text("\(ayah.ayahNumber)")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.emerald)
-                    .padding(6)
-                    .background(Color.emerald.opacity(0.15), in: Circle())
-                Spacer()
-                Button(action: onPlayFromHere) {
-                    Image(systemName: "play.fill").font(.caption)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                Button(action: onBookmark) {
-                    Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
-                        .foregroundStyle(isBookmarked ? Color.gold : Color.secondary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                Button(action: { onShare?() }) {
-                    Image(systemName: "square.and.arrow.up").font(.caption)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(settings.language.shareLabel)
-                if let onTafsir {
-                    Button(action: onTafsir) {
-                        Image(systemName: "text.book.closed").font(.caption)
+        VStack(alignment: .leading, spacing: 10) {
+            // Per-ayah actions above the ayah: play, bookmark, share and
+            // tafsir (tafsir only where a source exists — never Korean).
+            // Hidden in fullscreen: reading shows only Quran + translation.
+            if !isFullScreen {
+                HStack(spacing: 18) {
+                    Spacer()
+                    Button(action: onPlayFromHere) {
+                        Image(systemName: "play.fill").font(.caption)
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel(settings.language.creditTafsir)
+                    Button(action: onBookmark) {
+                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                            .foregroundStyle(isBookmarked ? Color.gold : Color.secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    Button(action: { onShare?() }) {
+                        Image(systemName: "square.and.arrow.up").font(.caption)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(settings.language.shareLabel)
+                    if let onTafsir {
+                        Button(action: onTafsir) {
+                            Image(systemName: "text.book.closed").font(.caption)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(settings.language.creditTafsir)
+                    }
                 }
             }
-            // Arabic (Uthmani) in Amiri (bundled in build 6, registered in
-            // Info.plist UIAppFonts); TajweedText handles the font itself.
-            if settings.displayMode != .translationOnly {
-                TajweedText(
-                    text: ayah.arabicUthmani,
-                    fontSize: settings.arabicFontSize,
-                    enabled: settings.showTajweedColors
-                )
-                .onTapGesture {
-                    // Build 5 fix 5: a tap with no word-by-word used to
-                    // toggle fullscreen, and that switch hid the tab bar
-                    // and knocked the reader back to its loading screen
-                    // (testers saw the surah blank and restart at ayah 1).
-                    // Now it does nothing; fullscreen stays on the
-                    // toolbar button.
-                    if let onWordTap { onWordTap() }
+            // Build 8 — side-by-side is real now: Arabic and translation
+            // in two columns (Arabic right, translation left) when
+            // displayMode == .sideBySide; stacked (Arabic above the
+            // translation) when .stacked. The arabicOnly / translationOnly
+            // guards already worked and are kept.
+            if settings.displayMode == .sideBySide {
+                HStack(alignment: .top, spacing: 12) {
+                    translationBlock(withMedallion: false)
+                        .frame(maxWidth: .infinity)
+                    arabicText
+                        .frame(maxWidth: .infinity)
+                }
+                .environment(\.layoutDirection, .leftToRight)
+            } else {
+                if settings.displayMode != .translationOnly {
+                    arabicText
+                }
+                // Translation (selected language only, build 5) + transliteration.
+                if settings.displayMode != .arabicOnly {
+                    // Translation-only has no Arabic line, so the
+                    // medallion follows the translation instead — the
+                    // ayah number must stay visible in every mode.
+                    translationBlock(withMedallion: settings.displayMode == .translationOnly)
                 }
             }
-            // Translation (selected language only, build 5) + transliteration.
-            if settings.displayMode != .arabicOnly {
-                let translation = ayah.translation(for: settings.language)
-                if !translation.isEmpty {
-                    Text(translation)
-                        .font(.system(size: translationFontSize))
-                        .multilineTextAlignment(translationAlignment)
-                        .frame(maxWidth: .infinity, alignment: translationFrameAlignment)
-                        .foregroundStyle(.primary)
+            // Thin divider only — no boxes/cards around ayahs (build 8):
+            // ayahs flow on one uniform background.
+            Divider()
+        }
+        .padding(.vertical, 6)
+        // Build 8 — no card styling: the playing ayah is shown ONLY by a
+        // slight background shade, never a gold outline/border, and a
+        // non-playing ayah has no background at all.
+        .background(isHighlighted ? Color.emerald.opacity(0.12) : Color.clear)
+    }
+
+    /// Arabic (Uthmani) in Amiri (bundled in build 6, registered in
+    /// Info.plist UIAppFonts), with the build-8 medallion inline
+    /// immediately after the last word. Tapping the text opens
+    /// word-by-word where available and NEVER toggles fullscreen
+    /// (build 5 fix 5).
+    private var arabicText: some View {
+        Group {
+            if settings.showTajweedColors {
+                Text(tintedArabic) + medallionText
+            } else {
+                Text(ayah.arabicUthmani) + medallionText
+            }
+        }
+        .font(.custom("Amiri", size: settings.arabicFontSize))
+        .multilineTextAlignment(.trailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        // NOTE: do NOT use .rightToLeft here — same reason as TajweedText:
+        // "trailing" follows the layout direction, so in an RTL
+        // environment it means LEFT. Forcing LTR pins trailing to the
+        // right edge; the Arabic glyphs still render right-to-left
+        // (Unicode bidi), only the alignment is affected.
+        .environment(\.layoutDirection, .leftToRight)
+        .onTapGesture {
+            // Build 5 fix 5: a tap with no word-by-word used to
+            // toggle fullscreen, and that switch hid the tab bar
+            // and knocked the reader back to its loading screen
+            // (testers saw the surah blank and restart at ayah 1).
+            // Now it does nothing; fullscreen stays on the
+            // toolbar button.
+            if let onWordTap { onWordTap() }
+        }
+    }
+
+    /// The medallion as inline text: a space plus the drawn medallion
+    /// image, so it flows immediately after the last word of the ayah
+    /// and the Arabic keeps wrapping naturally over 2–4 lines at the
+    /// same Amiri size for every ayah — never squeezed to one line.
+    private var medallionText: Text {
+        Text(" \(Image(uiImage: ayahMedallionImage(number: ayah.ayahNumber, diameter: medallionDiameter)))")
+    }
+
+    /// Translation (selected language only, build 5) + transliteration +
+    /// footnotes. In translation-only mode the medallion follows the
+    /// translation, since there is no Arabic line to attach it to.
+    private func translationBlock(withMedallion: Bool) -> some View {
+        VStack(alignment: translationVStackAlignment, spacing: 6) {
+            let translation = ayah.translation(for: settings.language)
+            if !translation.isEmpty {
+                Group {
+                    if withMedallion {
+                        Text(translation) + medallionText
+                    } else {
+                        Text(translation)
+                    }
                 }
-                if settings.showTransliteration, !transliteration.isEmpty {
-                    Text(transliteration)
-                        .font(.system(size: max(11, translationFontSize - 2)))
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .foregroundStyle(.secondary)
-                }
-                if settings.showFootnotes, !ayah.footnotes.isEmpty {
-                    Text(ayah.footnotes)
+                .font(.system(size: translationFontSize))
+                .multilineTextAlignment(translationAlignment)
+                .frame(maxWidth: .infinity, alignment: translationFrameAlignment)
+                .foregroundStyle(.primary)
+            }
+            if settings.showTransliteration, !transliteration.isEmpty {
+                Text(transliteration)
+                    .font(.system(size: max(11, translationFontSize - 2)))
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(.secondary)
+            }
+            // Build 8 (D1) — footnote numbers after the translation text
+            // (superscripts of the translation, small and secondary).
+            // footnoteList is populated only for English + Saheeh
+            // International, so no extra guard is needed here; when it is
+            // empty no row renders at all.
+            if settings.showFootnotes, !ayah.footnoteList.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(ayah.footnoteList) { note in
+                        Button("\(note.number)") {
+                            onFootnoteTap?(note)
+                        }
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    }
+                    Spacer()
                 }
             }
         }
-        .padding()
-        .background(
-            isHighlighted ? Color.emerald.opacity(0.18) : Color.secondary.opacity(0.07),
-            in: RoundedRectangle(cornerRadius: 14)
-        )
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Build 8 — the same simplified tajweed tinting as TajweedText
+    /// (Tajweed.swift): shaddah/maddah marks gold, sukun emerald.
+    /// Duplicated here because AyahCard builds the Arabic as one Text
+    /// with the medallion appended inline, and TajweedText's tinted
+    /// AttributedString is private to that file. Keep the two mark sets
+    /// in sync with Tajweed.swift.
+    private var tintedArabic: AttributedString {
+        var result = AttributedString()
+        for ch in ayah.arabicUthmani {
+            var part = AttributedString(String(ch))
+            if Self.goldMarks.contains(ch) {
+                part.foregroundColor = .gold
+            } else if Self.emeraldMarks.contains(ch) {
+                part.foregroundColor = .emerald
+            }
+            result += part
+        }
+        return result
+    }
+
+    private static let goldMarks: Set<Character> = ["ّ", "ٓ", "ٰ", "ٖ", "ٗ"]
+    private static let emeraldMarks: Set<Character> = ["ْ"]
+
+    /// Build 8 — medallion size: ~70% of the old header number badge
+    /// (~28 pt), so it stays small and delicate at any Arabic size.
+    private var medallionDiameter: CGFloat {
+        CGFloat(settings.arabicFontSize) * 0.72
+    }
+
+    /// Build 8 — the ayah-number medallion: small and delicate, plain
+    /// lighter-gold ring, dark-green centre, small white Eastern Arabic
+    /// numeral, no extra decoration. Drawn as a UIImage so it can sit
+    /// INLINE in the Arabic Text (see medallionText).
+    private func ayahMedallionImage(number: Int, diameter: CGFloat) -> UIImage {
+        let size = CGSize(width: diameter, height: diameter)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = UIScreen.main.scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        return renderer.image { context in
+            let cg = context.cgContext
+            // Dark-green centre.
+            cg.setFillColor(UIColor(Color.emeraldDeep).cgColor)
+            cg.fillEllipse(in: CGRect(x: 1, y: 1, width: diameter - 2, height: diameter - 2))
+            // Plain lighter-gold ring, no decoration.
+            cg.setStrokeColor(UIColor(Color(red: 0.87, green: 0.74, blue: 0.42)).cgColor)
+            cg.setLineWidth(1.5)
+            cg.strokeEllipse(in: CGRect(x: 0.75, y: 0.75, width: diameter - 1.5, height: diameter - 1.5))
+            // Small white Eastern Arabic numeral, centred.
+            let digits = Self.easternArabicNumerals(number)
+            let font = UIFont.systemFont(ofSize: diameter * 0.52, weight: .semibold)
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
+            let textSize = digits.size(withAttributes: attributes)
+            digits.draw(
+                at: CGPoint(x: (diameter - textSize.width) / 2, y: (diameter - textSize.height) / 2),
+                withAttributes: attributes
+            )
+        }
+    }
+
+    /// Western digits → Eastern Arabic numerals (١٢٣), as in the
+    /// approved medallion.
+    private static func easternArabicNumerals(_ number: Int) -> String {
+        let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]
+        return String(number).map { digits[$0.wholeNumber ?? 0] }.joined()
     }
 
     private var translationFontSize: Double {
@@ -876,6 +1263,10 @@ struct AyahCard: View {
     }
 
     private var translationFrameAlignment: Alignment {
+        settings.language == .urdu ? .trailing : .leading
+    }
+
+    private var translationVStackAlignment: HorizontalAlignment {
         settings.language == .urdu ? .trailing : .leading
     }
 }
