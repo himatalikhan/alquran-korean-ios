@@ -420,7 +420,7 @@ struct ReaderScreen: View {
         Section(settings.language.speedLabel) {
             ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { speed in
                 checkmarkRow(
-                    title: "\(speed, specifier: "%.2g")×",
+                    title: "\(String(format: "%.2g", speed))×",
                     isSelected: settings.playbackSpeed == speed
                 ) {
                     settings.playbackSpeed = speed
@@ -1244,7 +1244,7 @@ struct AyahCard: View {
     /// approved medallion.
     private static func easternArabicNumerals(_ number: Int) -> String {
         let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]
-        return String(number).map { digits[$0.wholeNumber ?? 0] }.joined()
+        return String(number).map { digits[$0.wholeNumberValue ?? 0] }.joined()
     }
 
     private var translationFontSize: Double {
