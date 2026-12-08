@@ -347,12 +347,17 @@ final class AudioService: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(Double(spanMs) * 1_000_000 / max(0.5, playbackSpeed)))
             guard generation == playbackGeneration else { return }
             if mode == .bilingualVerseSync {
+                // Pause the chapter player while the translation plays on
+                // its own player, or the next ayah's Arabic overlaps it.
+                player?.pause()
                 await playTranslationVoiceSeparate(surah: surah, ayah: ayah)
                 guard generation == playbackGeneration else { return }
             } else if mode == .shatriKoreanVerseSync {
                 // Paired mode with a chapter-audio reciter (Afasy/Saud):
-                // after the Arabic span, play the Korean ayah audio on
-                // its own player — the chapter player must keep playing.
+                // pause the chapter player while the Korean clip plays
+                // on its own player, or the next ayah's Arabic overlaps
+                // it. The next loop iteration seeks and resumes it.
+                player?.pause()
                 await playKoreanAyahAudioSeparate(surah: surah, ayah: ayah)
                 guard generation == playbackGeneration else { return }
             }
