@@ -34,7 +34,7 @@ final class ReminderScheduler {
         }
 
         let content = UNMutableNotificationContent()
-        content.title = "Al-Quran Korean · daily reading"
+        content.title = "Al Quran · daily reading"
         content.body = "Time for your daily Qur'an: \(portionText)."
         content.sound = .default
         return content

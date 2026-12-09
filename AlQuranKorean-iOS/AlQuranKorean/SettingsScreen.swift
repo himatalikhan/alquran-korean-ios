@@ -40,12 +40,11 @@ struct SettingsScreen: View {
                 }
 
                 Section(settings.language.appearanceSection) {
-                    Picker(settings.language.themeLabel, selection: $settings.themeMode) {
-                        Text(settings.language.themeSystemLabel).tag(AppThemeMode.system)
-                        Text(settings.language.themeLightLabel).tag(AppThemeMode.light)
-                        Text(settings.language.themeDarkLabel).tag(AppThemeMode.dark)
-                        Text(settings.language.themeEmeraldBlackLabel).tag(AppThemeMode.emeraldBlack)
-                    }
+                    // Build 10 — visual swatch picker (Android's
+                    // ThemeSwatchSelector parity) instead of the plain
+                    // text Picker: each theme shows as a card in its own
+                    // colours, with a checkmark on the selected one.
+                    ThemeSwatchPicker()
                 }
 
                 // Korean-only setting: hidden when the interface is Urdu or English.
@@ -204,7 +203,7 @@ struct SettingsScreen: View {
                     creditRow(settings.language.creditTafsir, "Ibn Kathir (Urdu, English) · Fathul Majid (Bengali) via Quran.com · Mokhtasar (Hindi, Spanish, Bengali) via spa5k")
                     creditRow(settings.language.creditWordByWord, "Word meanings and transliteration · Quran.com API")
                     creditRow(settings.language.creditTajweedGuide, "Guide checked against Suffah Quran, surahquran.com and equranschool.com")
-                    creditRow(settings.language.creditArabicRecitation, "Abu Bakr Al-Shatri · Abdul Basit · Mishari Al-Afasy · Saud Al-Shuraim — EveryAyah / Quran.com")
+                    creditRow(settings.language.creditArabicRecitation, "Abu Bakr Al-Shatri · Abdul Basit · Mishari Al-Afasy · Saud Al-Shuraim — EveryAyah / Quran.com · Noreen Muhammad Siddiq — R2")
                     creditRow(settings.language.creditTranslationAudio, "Shamshad Ali Khan (Urdu) · Ibrahim Walk (English) · EveryAyah")
                     creditRow(settings.language.creditKoreanRecitation, "Qari Waheed Zafar Qasmi + Korean · Aswat Al-Islam")
                     creditRow(settings.language.creditFullSurah, "Sheikh Saud Al-Shuraim + Korean · Cloudflare R2 stream")
@@ -216,7 +215,7 @@ struct SettingsScreen: View {
                     HStack {
                         Text(settings.language.versionLabel)
                         Spacer()
-                        Text("1.0 (9)")
+                        Text("1.0 (10)")
                             .foregroundStyle(.secondary)
                     }
                     Text(settings.language.aboutText)
@@ -316,5 +315,58 @@ struct SettingsScreen: View {
         reminderStatus = settings.dailyReminderEnabled
             ? "\(settings.language.reminderSetPrefix) \(String(format: "%02d:%02d", settings.dailyReminderHour, settings.dailyReminderMinute)) · \(settings.dailyReminderPortion.localizedTitle(language: settings.language))."
             : nil
+    }
+}
+
+/// Build 10 — visual theme picker (Android's ThemeSwatchSelector
+/// parity): each theme is a row painted in its own colours — real
+/// background, a surface strip and an accent dot — with a checkmark on
+/// the selected one, instead of the plain text Picker. The row label
+/// stays in the app's own colours (.primary), never the previewed
+/// theme's text colour, or a dark theme's white label would vanish on
+/// a light row.
+struct ThemeSwatchPicker: View {
+    @EnvironmentObject private var settings: AppSettings
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ForEach(AppThemeMode.allCases, id: \.self) { mode in
+                Button {
+                    settings.themeMode = mode
+                } label: {
+                    HStack(spacing: 12) {
+                        // Mini preview in the theme's own colours.
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(mode.backgroundColor)
+                            VStack {
+                                Spacer()
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(mode.surfaceColor)
+                                    .frame(height: 10)
+                            }
+                            .padding(5)
+                            Circle()
+                                .fill(mode.accentColor)
+                                .frame(width: 9, height: 9)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                                .padding(6)
+                        }
+                        .frame(width: 52, height: 36)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Color.primary.opacity(0.25), lineWidth: 1)
+                        )
+                        Text(mode.localizedTitle(language: settings.language))
+                        Spacer()
+                        if settings.themeMode == mode {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(mode.accentColor)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 }

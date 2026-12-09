@@ -24,6 +24,10 @@ struct ReaderScreen: View {
     @State private var isLoading = true
     @State private var loadError: String?
     @State private var showSettingsSheet = false
+    /// Build 10 — the ••• menu stays open: a SwiftUI Menu closes
+    /// itself on every selection, so the menu is a custom panel (see
+    /// readerMenuPanel) that stays open until a tap outside it.
+    @State private var showReaderMenu = false
     @State private var highlightedAyah: Int?
     @State private var isFullScreen = false
     @State private var shareAyah: AyahItem?
@@ -34,6 +38,10 @@ struct ReaderScreen: View {
     @State private var barAutoHidden = false
     /// Bumped to restart the 4 s auto-hide timer.
     @State private var barTimerToken = 0
+    /// Build 10 — seek slider drag value: while the user drags, the
+    /// slider shows this instead of the playing position; nil follows
+    /// playback again.
+    @State private var seekDraft: Double?
     /// Build 5 — transliteration line and word-by-word data for this
     /// surah, fetched once per surah and refetched on language change.
     @State private var transliteration: [Int: String] = [:]
@@ -183,9 +191,7 @@ struct ReaderScreen: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    readerMenuContent
-                } label: {
+                Button { showReaderMenu.toggle() } label: {
                     Image(systemName: "ellipsis")
                 }
             }
@@ -214,9 +220,7 @@ struct ReaderScreen: View {
             // repeat / speed / sleep), with an Exit-fullscreen row at the
             // top that brings the controls and the player bar back.
             if isFullScreen {
-                Menu {
-                    readerMenuContent
-                } label: {
+                Button { showReaderMenu.toggle() } label: {
                     Image(systemName: "ellipsis")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.white)
@@ -225,6 +229,22 @@ struct ReaderScreen: View {
                 }
                 .padding(.top, 8)
                 .padding(.trailing, 12)
+            }
+        }
+        .overlay {
+            // Build 10 — the ••• menu stays open (see showReaderMenu):
+            // a tap anywhere outside the panel closes it; the panel
+            // itself never closes on a selection, so several settings
+            // can be changed in one go.
+            if showReaderMenu {
+                ZStack(alignment: .topTrailing) {
+                    Color.black.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .onTapGesture { showReaderMenu = false }
+                    readerMenuPanel
+                        .padding(.top, isFullScreen ? 64 : 8)
+                        .padding(.trailing, 12)
+                }
             }
         }
         .sheet(isPresented: $showSettingsSheet) {
@@ -342,10 +362,13 @@ struct ReaderScreen: View {
     @ViewBuilder
     private var readerMenuContent: some View {
         if isFullScreen {
-            Button { exitFullScreen() } label: {
+            // These two leave the menu (exit fullscreen / open the
+            // settings sheet), so they close it; every other row keeps
+            // it open.
+            Button { showReaderMenu = false; exitFullScreen() } label: {
                 Label(exitFullScreenLabel, systemImage: "arrow.down.right.and.arrow.up.left")
             }
-            Button { showSettingsSheet = true } label: {
+            Button { showReaderMenu = false; showSettingsSheet = true } label: {
                 Label(settings.language.readerSettingsTitle, systemImage: "textformat.size")
             }
         }
@@ -438,6 +461,26 @@ struct ReaderScreen: View {
                     audio.setSleepTimer(minutes: minutes)
                 }
             }
+        }
+    }
+
+    /// Build 10 — the ••• menu as a panel that stays open: a SwiftUI
+    /// Menu closes itself on every selection, so the menu is this
+    /// scrolling card instead. The rows are the same flat
+    /// readerMenuContent; tapping one applies the setting and the
+    /// panel stays open, and a tap outside it closes it.
+    private var readerMenuPanel: some View {
+        GeometryReader { proxy in
+            List {
+                readerMenuContent
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .frame(width: 300, height: min(560, proxy.size.height * 0.72))
+            .background(Color(.systemBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
     }
 
@@ -708,9 +751,55 @@ struct ReaderScreen: View {
         }
     }
 
+    /// Build 10 — seek slider time labels ("1:23").
+    private func seekTimeText(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        let total = Int(seconds)
+        return "\(total / 60):\(String(format: "%02d", total % 60))"
+    }
+
     private var playbackBar: some View {
         VStack(spacing: 0) {
             Divider()
+            // Build 10 — seek slider + ±10 s skip (Android parity):
+            // scrubs the current clip (or the whole-surah file for
+            // chapter/full-surah audio). Hidden while TTS speaks or
+            // nothing is loaded (duration 0).
+            if audio.currentDuration > 0 {
+                HStack(spacing: 8) {
+                    Button { audio.seek(by: -10); restartBarTimer() } label: {
+                        Image(systemName: "gobackward.10")
+                    }
+                    .accessibilityLabel(settings.language.seekBackLabel)
+                    Text(seekTimeText(seekDraft ?? audio.currentPosition))
+                        .font(.caption2.monospacedDigit())
+                        .frame(width: 34, alignment: .trailing)
+                    Slider(
+                        value: Binding(
+                            get: { seekDraft ?? audio.currentPosition },
+                            set: { seekDraft = $0 }
+                        ),
+                        in: 0...(audio.currentDuration > 0 ? audio.currentDuration : 1)
+                    ) { editing in
+                        if editing {
+                            if seekDraft == nil { seekDraft = audio.currentPosition }
+                        } else if let draft = seekDraft {
+                            seekDraft = nil
+                            audio.seek(to: draft)
+                        }
+                        restartBarTimer()
+                    }
+                    Text(seekTimeText(audio.currentDuration))
+                        .font(.caption2.monospacedDigit())
+                        .frame(width: 34, alignment: .leading)
+                    Button { audio.seek(by: 10); restartBarTimer() } label: {
+                        Image(systemName: "goforward.10")
+                    }
+                    .accessibilityLabel(settings.language.seekForwardLabel)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 4)
+            }
             HStack(spacing: 10) {
                 Button { audio.playPrevious(); restartBarTimer() } label: {
                     Image(systemName: "backward.fill").font(.title3)
@@ -794,7 +883,16 @@ struct ReaderScreen: View {
                 .padding(.horizontal)
                 .padding(.bottom, 6)
             }
-            if let audioError = audio.audioError {
+            // Build 10 — auto-reconnect: while retries are pending, show
+            // that instead of the final error (the error appears only
+            // when the attempts run out).
+            if audio.isReconnecting {
+                Text(settings.language.reconnectingLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                    .padding(.bottom, 4)
+            } else if let audioError = audio.audioError {
                 Text(audioError)
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -808,7 +906,8 @@ struct ReaderScreen: View {
     /// One translation-audio button in the player bar, for the ayah that
     /// is playing. Shown only when that translation text exists. Tapping
     /// it while it plays stops it; otherwise it plays that ayah's
-    /// translation once in that language.
+    /// translation in that language and keeps going through the surah's
+    /// translations.
     @ViewBuilder
     private func barTranslationButton(_ language: AppLanguage, item: AyahItem) -> some View {
         // NOTE: this must stay a switch EXPRESSION, not a switch
@@ -1130,7 +1229,7 @@ struct AyahCard: View {
     /// and the Arabic keeps wrapping naturally over 2–4 lines at the
     /// same Amiri size for every ayah — never squeezed to one line.
     private var medallionText: Text {
-        Text(" \(Image(uiImage: ayahMedallionImage(number: ayah.ayahNumber, diameter: medallionDiameter)))")
+        Text(" \(Image(uiImage: ayahMedallionImage(number: ayah.ayahNumber, diameter: medallionDiameter, easternArabic: settings.language == .urdu)))")
     }
 
     /// Translation (selected language only, build 5) + transliteration +
@@ -1210,10 +1309,11 @@ struct AyahCard: View {
     }
 
     /// Build 8 — the ayah-number medallion: small and delicate, plain
-    /// lighter-gold ring, dark-green centre, small white Eastern Arabic
-    /// numeral, no extra decoration. Drawn as a UIImage so it can sit
+    /// lighter-gold ring, dark-green centre, small white numeral —
+    /// Eastern Arabic in Urdu, Western in the other languages —
+    /// no extra decoration. Drawn as a UIImage so it can sit
     /// INLINE in the Arabic Text (see medallionText).
-    private func ayahMedallionImage(number: Int, diameter: CGFloat) -> UIImage {
+    private func ayahMedallionImage(number: Int, diameter: CGFloat, easternArabic: Bool) -> UIImage {
         let size = CGSize(width: diameter, height: diameter)
         let format = UIGraphicsImageRendererFormat()
         format.scale = UIScreen.main.scale
@@ -1228,8 +1328,10 @@ struct AyahCard: View {
             cg.setStrokeColor(UIColor(Color(red: 0.87, green: 0.74, blue: 0.42)).cgColor)
             cg.setLineWidth(1.5)
             cg.strokeEllipse(in: CGRect(x: 0.75, y: 0.75, width: diameter - 1.5, height: diameter - 1.5))
-            // Small white Eastern Arabic numeral, centred.
-            let digits = Self.easternArabicNumerals(number)
+            // Numeral: Eastern Arabic (١٢٣) in Urdu, Western (123)
+            // otherwise — Korean, Spanish, Hindi and Bengali readers
+            // cannot read Eastern Arabic numerals.
+            let digits = easternArabic ? Self.easternArabicNumerals(number) : String(number)
             let font = UIFont.systemFont(ofSize: diameter * 0.52, weight: .semibold)
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
             let textSize = digits.size(withAttributes: attributes)
@@ -1240,8 +1342,8 @@ struct AyahCard: View {
         }
     }
 
-    /// Western digits → Eastern Arabic numerals (١٢٣), as in the
-    /// approved medallion.
+    /// Western digits → Eastern Arabic numerals (١٢٣), used for the
+    /// medallion in the Urdu interface only.
     private static func easternArabicNumerals(_ number: Int) -> String {
         let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]
         return String(number).map { digits[$0.wholeNumberValue ?? 0] }.joined()

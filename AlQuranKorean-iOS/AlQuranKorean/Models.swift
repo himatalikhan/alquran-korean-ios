@@ -121,6 +121,23 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     var themeEmeraldBlackLabel: String {
         switch self { case .korean: return "에메랄드 블랙"; case .urdu: return "سیاہ (زمرد)"; case .english: return "Emerald Black"; case .hindi: return "काला (ज़ुमरुद)"; case .spanish: return "Esmeralda negro"; case .bengali: return "এমারেল্ড কালো" }
     }
+    // Build 10 — Sepia Sandstone, ported from the Android app (review
+    // 2026-12-09): warm paper theme, bronze accent, espresso text.
+    var themeSepiaLabel: String {
+        switch self { case .korean: return "세피아 샌드스톤"; case .urdu: return "سیپیا سینڈ اسٹون"; case .english: return "Sepia Sandstone"; case .hindi: return "सेपिया सैंडस्टोन"; case .spanish: return "Sepia arenisca"; case .bengali: return "সেপিয়া স্যান্ডস্টোন" }
+    }
+    // Build 10 — player-bar seek buttons (±10 s, Android parity).
+    var seekBackLabel: String {
+        switch self { case .korean: return "10초 뒤로"; case .urdu: return "10 سیکنڈ پیچھے"; case .english: return "Back 10 seconds"; case .hindi: return "10 सेकंड पीछे"; case .spanish: return "Atrás 10 segundos"; case .bengali: return "১০ সেকেন্ড পেছনে" }
+    }
+    var seekForwardLabel: String {
+        switch self { case .korean: return "10초 앞으로"; case .urdu: return "10 سیکنڈ آگے"; case .english: return "Forward 10 seconds"; case .hindi: return "10 सेकंड आगे"; case .spanish: return "Adelante 10 segundos"; case .bengali: return "১০ সেকেন্ড সামনে" }
+    }
+    // Build 10 — shown in the player bar while auto-reconnect retries
+    // after a network drop (Android parity).
+    var reconnectingLabel: String {
+        switch self { case .korean: return "다시 연결하는 중…"; case .urdu: return "دوبارہ جوڑا جا رہا ہے…"; case .english: return "Reconnecting…"; case .hindi: return "फिर से जुड़ रहा है…"; case .spanish: return "Reconectando…"; case .bengali: return "আবার সংযোগ করা হচ্ছে…" }
+    }
     var koreanEditionSection: String {
         switch self { case .korean: return "한국어 번역판"; case .urdu: return "کورین ترجمہ ایڈیشن"; case .english: return "Korean translation edition"; case .hindi: return "कोरियाई अनुवाद संस्करण"; case .spanish: return "Edición de traducción coreana"; case .bengali: return "কোরীয় অনুবাদ সংস্করণ" }
     }
@@ -202,9 +219,9 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .korean: return "알-쿠란 코리안 — 아랍어 우스마니 본문과 한국어, 우르두어, 영어 번역, 동기화된 낭송. 안드로이드 앱에서 가져옴 (패키지 com.zubairahmed.quranrecitation.korea, v8.0)."
         case .urdu: return "القرآن کورین — عربی عثمانی متن، کورین، اردو اور انگریزی تراجم، اور ہم آہنگ تلاوت۔ اینڈرائیڈ ایپ سے منتقل شدہ (پیکیج com.zubairahmed.quranrecitation.korea، v8.0)۔"
-        case .english: return "Al-Quran Korean — Arabic Uthmani text with Korean, Urdu, English, Hindi, Spanish and Bengali translations, and synced recitation. Ported from the Android app (package com.zubairahmed.quranrecitation.korea, v8.0)."
+        case .english: return "Al Quran — Arabic Uthmani text with Korean, Urdu, English, Hindi, Spanish and Bengali translations, and synced recitation. Ported from the Android app (package com.zubairahmed.quranrecitation.korea, v8.0)."
         case .hindi: return "अल-क़ुरआन कोरियन — अरबी उस्मानी पाठ, कोरियाई, उर्दू, अंग्रेज़ी, हिंदी, स्पेनिश और बंगाली अनुवाद, और समकालिक तिलावत। एंड्रॉइड ऐप से लाया गया (पैकेज com.zubairahmed.quranrecitation.korea, v8.0)।"
-        case .spanish: return "Al-Quran Korean — texto árabe uthmani con traducciones al coreano, urdu, inglés, hindi, español y bengalí, y recitación sincronizada. Portado de la app de Android (paquete com.zubairahmed.quranrecitation.korea, v8.0)."
+        case .spanish: return "Al Quran — texto árabe uthmani con traducciones al coreano, urdu, inglés, hindi, español y bengalí, y recitación sincronizada. Portado de la app de Android (paquete com.zubairahmed.quranrecitation.korea, v8.0)."
         case .bengali: return "আল-কুরআন কোরিয়ান — আরবি উসমানী পাঠ, কোরীয়, উর্দু, ইংরেজি, হিন্দি, স্পেনীয় ও বাংলা অনুবাদ এবং সমন্বিত তিলাওয়াত। অ্যান্ড্রয়েড অ্যাপ থেকে আনা (প্যাকেজ com.zubairahmed.quranrecitation.korea, v8.0)।"
         }
     }
@@ -449,7 +466,7 @@ enum DisplayMode: String, Codable, CaseIterable {
 }
 
 enum AppThemeMode: String, Codable, CaseIterable {
-    case system, light, dark, emeraldBlack
+    case system, light, dark, emeraldBlack, sepiaSandstone
 }
 
 // MARK: - Build 8 theme palette
@@ -458,9 +475,13 @@ enum AppThemeMode: String, Codable, CaseIterable {
 // Day is pure white (no yellow/cream tint); Emerald Dark is a blackish
 // dark green, not bright or saturated green; Emerald Black is blacker
 // still, with the same gold accents and white text on both dark themes.
-// The app-wide colour-scheme plumbing is unchanged (AlQuranKoreanApp
-// maps the mode to .preferredColorScheme — .emeraldBlack returns .dark,
-// same as .dark).
+// Build 10 — Sepia Sandstone, ported from the Android app (review
+// 2026-12-09): warm paper background (#F3E9D2), bronze accent
+// (#9A6B26), espresso text (#2B2118). NOTE: adding this case means the
+// exhaustive colorScheme switch in AlQuranKoreanApp.swift needs one
+// more line — `case .sepiaSandstone: return .light` — or the build
+// fails. That file is edited by another agent in this same turn; the
+// line must land with the merge (see BUILD8-PROGRESS.md).
 extension AppThemeMode {
     /// Screen background.
     var backgroundColor: Color {
@@ -469,6 +490,7 @@ extension AppThemeMode {
         case .light: return .white
         case .dark: return Color(red: 0.02, green: 0.10, blue: 0.08)
         case .emeraldBlack: return .black
+        case .sepiaSandstone: return Color(red: 0.953, green: 0.914, blue: 0.824)
         }
     }
     /// Card / row surface (e.g. the Continue Reading card): one solid
@@ -479,6 +501,7 @@ extension AppThemeMode {
         case .light: return Color(red: 0.96, green: 0.96, blue: 0.96)
         case .dark: return Color(red: 0.05, green: 0.18, blue: 0.14)
         case .emeraldBlack: return Color(red: 0.04, green: 0.08, blue: 0.06)
+        case .sepiaSandstone: return Color(red: 0.910, green: 0.859, blue: 0.753)
         }
     }
     /// Main text colour. Night ayah text is WHITE on both dark themes,
@@ -488,10 +511,27 @@ extension AppThemeMode {
         case .system: return .primary
         case .light: return Color(red: 0.11, green: 0.11, blue: 0.11)
         case .dark, .emeraldBlack: return .white
+        case .sepiaSandstone: return Color(red: 0.169, green: 0.129, blue: 0.094)
         }
     }
-    /// Gold accent — the same on every theme.
-    var accentColor: Color { .gold }
+    /// Gold accent — the same on every theme except Sepia Sandstone,
+    /// whose accent is bronze (Android's Sepia primary, #9A6B26).
+    var accentColor: Color {
+        switch self {
+        case .sepiaSandstone: return Color(red: 0.604, green: 0.420, blue: 0.149)
+        default: return .gold
+        }
+    }
+    /// Display name in the interface language (theme swatch picker).
+    func localizedTitle(language: AppLanguage) -> String {
+        switch self {
+        case .system: return language.themeSystemLabel
+        case .light: return language.themeLightLabel
+        case .dark: return language.themeDarkLabel
+        case .emeraldBlack: return language.themeEmeraldBlackLabel
+        case .sepiaSandstone: return language.themeSepiaLabel
+        }
+    }
 }
 
 struct SurahInfo: Identifiable, Codable, Hashable {
@@ -595,11 +635,24 @@ extension AyahItem {
 /// EveryAyah per-ayah MP3s for Al-Shatri and Abdul Basit (HTTP 200), and
 /// Quran.com chapter audio (quranicaudio) with per-ayah timestamps for
 /// Mishari Al-Afasy and Saud Al-Shuraim (HTTP 200).
+/// Build 10 — seven more per-ayah EveryAyah reciters from the Android
+/// app (review 2026-12-09): Abdul Basit Mujawwad, Husary, Sudais,
+/// Muaiqly, Ghamdi, Rifai, Dosari. Every folder verified live
+/// 2026-12-09 (001001.mp3 HTTP 200 for all seven; folder names are the
+/// Android app's, including its spellings "Ghamadi" and "Ad-Dussary").
 enum QuranReciter: String, Codable, CaseIterable, Identifiable {
     case shatri = "SHATRI"
     case abdulBasit = "ABDUL_BASIT"
     case afasy = "AFASY"
     case saud = "SAUD"
+    case noreenSiddiq = "NOREEN_SIDDIQ"
+    case abdulBasitMujawwad = "ABDUL_BASIT_MUJAWWAD"
+    case husary = "HUSARY"
+    case sudais = "SUDAIS"
+    case muaiqly = "MUAIQLY"
+    case ghamdi = "GHAMDI"
+    case rifai = "RIFAI"
+    case dosari = "DOSARI"
 
     var id: String { rawValue }
     var title: String {
@@ -608,27 +661,97 @@ enum QuranReciter: String, Codable, CaseIterable, Identifiable {
         case .abdulBasit: return "Abdul Basit (Murattal)"
         case .afasy: return "Mishari Al-Afasy"
         case .saud: return "Saud Al-Shuraim"
+        case .noreenSiddiq: return "Noreen Muhammad Siddiq"
+        case .abdulBasitMujawwad: return "Abdul Basit (Mujawwad)"
+        case .husary: return "Mahmoud Khalil Al-Husary"
+        case .sudais: return "Abdul Rahman Al-Sudais"
+        case .muaiqly: return "Maher Al-Muaiqly"
+        case .ghamdi: return "Saad Al-Ghamdi"
+        case .rifai: return "Hani Ar-Rifai"
+        case .dosari: return "Yasser Al-Dosari"
         }
     }
     /// Quran.com recitation id (api.quran.com/api/v4/resources/recitations).
+    /// Only used for chapter-audio timings, which per-ayah reciters never
+    /// fetch. Noreen has no Quran.com recitation under this name (checked
+    /// 2026-12-09), so hers is 0 — an invalid id, so a future misuse fails
+    /// loudly instead of fetching another reciter's timings. The seven
+    /// build-10 reciters carry their real ids from the Android app
+    /// (same Quran.com recitations list).
     var quranComId: Int {
-        switch self { case .shatri: return 4; case .abdulBasit: return 2; case .afasy: return 7; case .saud: return 10 }
+        switch self {
+        case .shatri: return 4
+        case .abdulBasit: return 2
+        case .afasy: return 7
+        case .saud: return 10
+        case .noreenSiddiq: return 0
+        case .abdulBasitMujawwad: return 1
+        case .husary: return 6
+        case .sudais: return 3
+        case .muaiqly: return 9
+        case .ghamdi: return 5
+        case .rifai: return 12
+        case .dosari: return 97
+        }
     }
     /// Chapter-audio reciters play one MP3 per surah and seek to each ayah's
-    /// timestamp; per-ayah reciters play one MP3 file per ayah from EveryAyah.
+    /// timestamp; per-ayah reciters play one MP3 file per ayah — EveryAyah
+    /// for Shatri, Basit and the seven build-10 reciters, the R2 bucket
+    /// for Noreen Muhammad Siddiq.
     var isChapterAudio: Bool { self == .afasy || self == .saud }
     var everyAyahFolder: String? {
         switch self {
         case .shatri: return "Abu_Bakr_Ash-Shaatree_128kbps"
         case .abdulBasit: return "Abdul_Basit_Murattal_192kbps"
-        case .afasy, .saud: return nil
+        case .abdulBasitMujawwad: return "Abdul_Basit_Mujawwad_128kbps"
+        case .husary: return "Husary_128kbps"
+        case .sudais: return "Abdurrahmaan_As-Sudais_192kbps"
+        case .muaiqly: return "MaherAlMuaiqly128kbps"
+        case .ghamdi: return "Ghamadi_40kbps"
+        case .rifai: return "Hani_Rifai_192kbps"
+        case .dosari: return "Yasser_Ad-Dussary_128kbps"
+        case .afasy, .saud, .noreenSiddiq: return nil
         }
     }
+    /// 64kbps EveryAyah folder used for offline downloads and precache
+    /// (build 10). Husary, Sudais and Rifai host one (verified live
+    /// 2026-12-09); Mujawwad, Muaiqly, Ghamdi and Dosari do not, so they
+    /// download the streaming folder itself (Ghamdi is already 40kbps).
+    /// Nil for reciters with no per-ayah EveryAyah folder (Afasy, Saud)
+    /// and for Noreen, whose files come from the R2 bucket instead.
+    var downloadEveryAyahFolder: String? {
+        switch self {
+        case .shatri: return "Abu_Bakr_Ash-Shaatree_64kbps"
+        case .abdulBasit: return "Abdul_Basit_Murattal_64kbps"
+        case .husary: return "Husary_64kbps"
+        case .sudais: return "Abdurrahmaan_As-Sudais_64kbps"
+        case .rifai: return "Hani_Rifai_64kbps"
+        case .abdulBasitMujawwad: return "Abdul_Basit_Mujawwad_128kbps"
+        case .muaiqly: return "MaherAlMuaiqly128kbps"
+        case .ghamdi: return "Ghamadi_40kbps"
+        case .dosari: return "Yasser_Ad-Dussary_128kbps"
+        case .afasy, .saud, .noreenSiddiq: return nil
+        }
+    }
+    /// Per-ayah audio URL for this reciter (nil for chapter-audio
+    /// reciters, who play one MP3 per surah): EveryAyah for Shatri,
+    /// Basit and the seven build-10 reciters, the R2 bucket for Noreen
+    /// Muhammad Siddiq (verified live 2026-12-09: 001001, 002005,
+    /// 114006 all HTTP 200; the seven new folders verified the same
+    /// day, 001001.mp3 HTTP 200 for each).
+    func perAyahAudioURL(surahNumber: Int, ayahNumber: Int) -> URL? {
+        if self == .noreenSiddiq {
+            return URL(string: "https://pub-86d98bfd739d48929f38b0bb1bb687ae.r2.dev/noreen_ayahs/\(String(format: "%03d%03d", surahNumber, ayahNumber)).mp3")
+        }
+        guard let folder = everyAyahFolder else { return nil }
+        return URL(string: "https://everyayah.com/data/\(folder)/\(String(format: "%03d%03d", surahNumber, ayahNumber)).mp3")
+    }
+
     func chapterAudioURL(surahNumber: Int) -> URL? {
         switch self {
         case .afasy: return URL(string: "https://download.quranicaudio.com/qdc/mishari_al_afasy/murattal/\(surahNumber).mp3")
         case .saud: return URL(string: "https://download.quranicaudio.com/qdc/saud_ash-shuraym/murattal/\(String(format: "%03d", surahNumber)).mp3")
-        case .shatri, .abdulBasit: return nil
+        case .shatri, .abdulBasit, .noreenSiddiq, .abdulBasitMujawwad, .husary, .sudais, .muaiqly, .ghamdi, .rifai, .dosari: return nil
         }
     }
 }

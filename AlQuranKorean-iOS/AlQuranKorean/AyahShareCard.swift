@@ -32,7 +32,7 @@ struct AyahShareCardView: View {
                     .frame(maxWidth: .infinity, alignment: translationFrameAlignment)
                     .foregroundStyle(Color.white.opacity(0.85))
             }
-            Text("Al-Quran Korean")
+            Text("Al Quran")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.6))
         }

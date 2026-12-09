@@ -55,7 +55,7 @@ struct HomeScreen: View {
                 }
                 .listStyle(.plain)
             }
-            .navigationTitle("Al-Quran Korean")
+            .navigationTitle("Al Quran")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: settings.language.searchPrompt)
             .navigationDestination(item: $selectedSurah) { surah in
@@ -271,8 +271,10 @@ struct HomeScreen: View {
 
     /// Build 8 — the one-shot Siri actions (ResumeLastPositionIntent,
     /// SleepTimerIntent, RepeatLastAyahIntent, AdjustFontSizeIntent,
-    /// BookmarkCurrentAyahIntent). Each uses the app's existing
-    /// state/APIs; no new storage is invented.
+    /// BookmarkCurrentAyahIntent). Build 10 adds StopPlaybackIntent,
+    /// NextAyahIntent, PreviousAyahIntent, ChangeLanguageIntent and
+    /// ChangeReciterIntent. Each uses the app's existing state/APIs;
+    /// no new storage is invented.
     private func handleSiriAction(_ action: String) {
         let defaults = UserDefaults.standard
         switch action {
@@ -305,6 +307,24 @@ struct HomeScreen: View {
             adjustFontSize(direction == "smaller" ? -1 : 1)
         case "bookmark":
             bookmarkCurrentAyahByVoice()
+        case "stop_playback":
+            AudioService.shared.stop()
+        case "next_ayah":
+            siriStepAyah(forward: true)
+        case "previous_ayah":
+            siriStepAyah(forward: false)
+        case "change_language":
+            if let raw = defaults.string(forKey: "siri_language") {
+                defaults.removeObject(forKey: "siri_language")
+                settings.language = AppLanguage.from(code: raw)
+            }
+        case "change_reciter":
+            if let raw = defaults.string(forKey: "siri_reciter") {
+                defaults.removeObject(forKey: "siri_reciter")
+                if let reciter = QuranReciter(rawValue: raw) {
+                    settings.quranReciter = reciter
+                }
+            }
         default:
             break
         }
@@ -325,6 +345,21 @@ struct HomeScreen: View {
         case .hindi: settings.hindiFontSize = min(max(settings.hindiFontSize + step, 13), 22)
         case .spanish: settings.spanishFontSize = min(max(settings.spanishFontSize + step, 13), 22)
         case .bengali: settings.bengaliFontSize = min(max(settings.bengaliFontSize + step, 13), 22)
+        }
+    }
+
+    /// Build 10 — "next ayah" / "previous ayah" by voice: when
+    /// something is playing, step with the same AudioService methods
+    /// the player bar uses; when nothing is playing, open the
+    /// last-read ayah and play it, like Resume.
+    private func siriStepAyah(forward: Bool) {
+        let audio = AudioService.shared
+        if audio.currentSurah != nil {
+            if forward { audio.playNext() } else { audio.playPrevious() }
+            return
+        }
+        if let surah = SurahCatalog.surah(number: settings.lastSurahNumber) {
+            openReader(surah: surah, ayah: settings.lastAyahNumber, autoplay: true)
         }
     }
 

@@ -26,6 +26,10 @@ final class AppSettings: ObservableObject {
             }
         }
     }
+    /// Build 10 — one-time language prompt after an update: true only
+    /// on the first launch after updating to build 10, when a language
+    /// was already saved. ContentView presents the picker sheet from it.
+    @Published var showLanguagePrompt = false
     @Published var displayMode: DisplayMode = .stacked {
         didSet { defaults.set(displayMode.rawValue, forKey: "display_mode") }
     }
@@ -171,6 +175,19 @@ final class AppSettings: ObservableObject {
             // branch never runs again, so the saved choice stays.
             language = AppLanguage.fromPreferredLanguages(Locale.preferredLanguages)
         }
+        // Build 10 — one-time language prompt after an update: phones
+        // that already had a language saved get asked once which of
+        // the six languages to use (current one pre-selected). Fresh
+        // installs do not see it — the first launch already picked
+        // the iPhone's own language above. The flag is set here so it
+        // can only ever fire once; didSet does not run inside init,
+        // so app_language still holds the pre-update value here.
+        if defaults.object(forKey: "language_prompt_shown_v10") == nil {
+            defaults.set(true, forKey: "language_prompt_shown_v10")
+            if defaults.object(forKey: "app_language") != nil {
+                showLanguagePrompt = true
+            }
+        }
         if let raw = defaults.string(forKey: "display_mode"), let m = DisplayMode(rawValue: raw) { displayMode = m }
         if defaults.object(forKey: "arabic_font_sp") != nil { arabicFontSize = min(max(defaults.double(forKey: "arabic_font_sp"), 20), 40) }
         if defaults.object(forKey: "korean_font_sp") != nil { koreanFontSize = min(max(defaults.double(forKey: "korean_font_sp"), 13), 22) }
@@ -215,6 +232,22 @@ final class AppSettings: ObservableObject {
         // show no selection until the user taps a voice.
         if !language.availableTranslationVoices.contains(translationVoice) {
             translationVoice = language.defaultTranslationVoice
+        }
+        // Build 10 — one-time migration: before build 8 the stored
+        // default translation voice was the device voice (TTS), so
+        // phones that installed an early build still have "device"
+        // saved and hear TTS even in Urdu, where the default is
+        // Shamshad Ali Khan. The build-8 default change only reached
+        // fresh installs. Migrate once: a stored device voice becomes
+        // the current language's default (Shamshad for Urdu, Ibrahim
+        // Walk for English, QuranEnc for Korean). Anyone who wants the
+        // device voice can still pick it in Settings afterwards.
+        if defaults.object(forKey: "translation_voice_migrated_v10") == nil {
+            defaults.set(true, forKey: "translation_voice_migrated_v10")
+            if translationVoice == .device {
+                translationVoice = language.defaultTranslationVoice
+                defaults.set(translationVoice.rawValue, forKey: "translation_voice")
+            }
         }
     }
 
