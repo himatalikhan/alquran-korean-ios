@@ -725,7 +725,19 @@ struct ChangeLanguageIntent: AppIntent {
         let defaults = UserDefaults.standard
         defaults.set("change_language", forKey: "siri_action")
         defaults.set(lang.rawValue, forKey: "siri_language")
-        return .result()
+        // Both returns use .result(dialog:) — .result() has a different
+        // underlying type, and an opaque 'some IntentResult' needs one
+        // type for every return (Xcode 27.2 refused the mixed pair).
+        let name: String
+        switch lang {
+        case .korean: name = "Korean"
+        case .urdu: name = "Urdu"
+        case .english: name = "English"
+        case .hindi: name = "Hindi"
+        case .spanish: name = "Spanish"
+        case .bengali: name = "Bengali"
+        }
+        return .result(dialog: "Language changed to \(name).")
     }
 }
 
@@ -747,10 +759,19 @@ struct ChangeReciterIntent: AppIntent {
 
     static func resolveReciter(from spoken: String) -> QuranReciter? {
         let lower = spoken.lowercased()
+        // "mujawwad" first: "basit" alone would match Murattal too.
+        if lower.contains("mujawwad") { return .abdulBasitMujawwad }
+        if lower.contains("husary") { return .husary }
+        if lower.contains("sudais") { return .sudais }
+        if lower.contains("muaiqly") { return .muaiqly }
+        if lower.contains("ghamdi") || lower.contains("ghamadi") { return .ghamdi }
+        if lower.contains("rifai") { return .rifai }
+        if lower.contains("dosari") || lower.contains("dussary") || lower.contains("dossary") { return .dosari }
         if lower.contains("shatri") { return .shatri }
         if lower.contains("basit") { return .abdulBasit }
         if lower.contains("afasy") || lower.contains("mishari") || lower.contains("mishary") { return .afasy }
         if lower.contains("saud") || lower.contains("shuraim") { return .saud }
+        if lower.contains("noreen") || lower.contains("siddiq") { return .noreenSiddiq }
         return nil
     }
 
@@ -761,7 +782,9 @@ struct ChangeReciterIntent: AppIntent {
         let defaults = UserDefaults.standard
         defaults.set("change_reciter", forKey: "siri_action")
         defaults.set(reciter.rawValue, forKey: "siri_reciter")
-        return .result()
+        // Same opaque-type rule as ChangeLanguageIntent above: both
+        // returns must be .result(dialog:).
+        return .result(dialog: "Reciter changed to \(reciter.title).")
     }
 }
 
