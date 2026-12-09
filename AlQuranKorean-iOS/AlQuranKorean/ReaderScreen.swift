@@ -833,7 +833,7 @@ struct ReaderScreen: View {
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
-                    if let ayah = audio.currentAyah {
+                    if audio.currentAyah != nil {
                         Text(settings.recitationMode.reciterLabel)
                             .font(.caption2)
                             .foregroundStyle(.secondary)

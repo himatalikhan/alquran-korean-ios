@@ -897,10 +897,6 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "\(.applicationName)에서 수라 들려 줘",
                 "\(.applicationName)에서 수라 켜 줘",
                 "\(.applicationName)에서 아야 틀어 줘",
-                "꾸란에서 수라 틀어 줘",
-                "꾸란에서 수라 재생해 줘",
-                "코란에서 수라 틀어 줘",
-                "코란에서 수라 재생해 줘",
                 "\(.applicationName) میں سورہ شروع کریں",
                 "\(.applicationName) میں سورہ سنیں",
                 "\(.applicationName) میں سورہ پڑھیں",
@@ -909,11 +905,12 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "\(.applicationName) میں آیت چلائیں",
                 "\(.applicationName) میں آیت تلاوت کریں",
                 // "Read / recite the ayah of the surah of Al-Quran" —
-                // with the app name written in Urdu, as said.
-                "القرآن کی سورہ کی آیت پڑھو",
-                "القرآن کی سورہ کی آیت تلاوت کرو",
-                "القرآن کی سورہ پڑھو",
-                "القرآن کی سورہ تلاوت کرو",
+                // Apple requires \(.applicationName) in every phrase,
+                // so the app name comes from the token, not القرآن.
+                "\(.applicationName) کی سورہ کی آیت پڑھو",
+                "\(.applicationName) کی سورہ کی آیت تلاوت کرو",
+                "\(.applicationName) کی سورہ پڑھو",
+                "\(.applicationName) کی سورہ تلاوت کرو",
                 "\(.applicationName)-এ সূরা শুরু করুন",
                 "\(.applicationName)-এ সূরা শুনুন",
                 "\(.applicationName)-এ সূরা পড়ুন",
@@ -955,81 +952,6 @@ struct QuranShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Play Surah",
             systemImageName: "play.circle.fill"
-        )
-        AppShortcut(
-            intent: ResumeLastPositionIntent(),
-            phrases: [
-                "Resume reading in \(.applicationName)",
-                "Play last position in \(.applicationName)",
-                "Continue reading in \(.applicationName)",
-                "\(.applicationName)에서 이어서 읽기",
-                "\(.applicationName) میں پڑھنا جاری رکھیں",
-                "\(.applicationName)-এ পড়া চালিয়ে যান",
-                "\(.applicationName) में पढ़ना जारी रखें",
-                "Continúa leyendo en \(.applicationName)"
-            ],
-            shortTitle: "Play Last Position",
-            systemImageName: "play.fill"
-        )
-        AppShortcut(
-            intent: SleepTimerIntent(),
-            phrases: [
-                "Set a sleep timer in \(.applicationName)",
-                "Sleep timer in \(.applicationName)",
-                "Stop playing after in \(.applicationName)",
-                "\(.applicationName)에서 수면 타이머 설정해 줘",
-                "\(.applicationName) میں سلیپ ٹائمر لگائیں",
-                "\(.applicationName)-এ স্লিপ টাইমার সেট করুন",
-                "\(.applicationName) में स्लीप टाइमर लगाएं",
-                "Pon un temporizador en \(.applicationName)"
-            ],
-            shortTitle: "Sleep Timer",
-            systemImageName: "moon.fill"
-        )
-        AppShortcut(
-            intent: RepeatLastAyahIntent(),
-            phrases: [
-                "Repeat the last ayah in \(.applicationName)",
-                "Repeat last ayah in \(.applicationName)",
-                "\(.applicationName)에서 마지막 아야 반복해 줘",
-                "\(.applicationName) میں آخری آیت دہرائیں",
-                "\(.applicationName)-এ শেষ আয়াতটি আবার চালান",
-                "\(.applicationName) में आखिरी आयत दोहराएं",
-                "Repite la última aleya en \(.applicationName)"
-            ],
-            shortTitle: "Repeat Last Ayah",
-            systemImageName: "repeat.circle.fill"
-        )
-        AppShortcut(
-            intent: AdjustFontSizeIntent(),
-            phrases: [
-                "Make the font bigger in \(.applicationName)",
-                "Increase font size in \(.applicationName)",
-                "Make the font smaller in \(.applicationName)",
-                "Decrease font size in \(.applicationName)",
-                "\(.applicationName)에서 글자 크게 해 줘",
-                "\(.applicationName) میں فونٹ بڑا کریں",
-                "\(.applicationName)-এ ফন্ট বড় করুন",
-                "\(.applicationName) में फ़ॉन्ट बड़ा करें",
-                "Haz la letra más grande en \(.applicationName)"
-            ],
-            shortTitle: "Adjust Font Size",
-            systemImageName: "textformat.size"
-        )
-        AppShortcut(
-            intent: BookmarkCurrentAyahIntent(),
-            phrases: [
-                "Bookmark this ayah in \(.applicationName)",
-                "Bookmark the current ayah in \(.applicationName)",
-                "Save this ayah in \(.applicationName)",
-                "\(.applicationName)에서 이 아야 책갈피에 저장해 줘",
-                "\(.applicationName) میں اس آیت کو بک مارک کریں",
-                "\(.applicationName)-এ এই আয়াতটি বুকমার্ক করুন",
-                "\(.applicationName) में इस आयत को बुकमार्क करें",
-                "Marca esta aleya en \(.applicationName)"
-            ],
-            shortTitle: "Bookmark This Ayah",
-            systemImageName: "bookmark.fill"
         )
         AppShortcut(
             intent: StopPlaybackIntent(),
