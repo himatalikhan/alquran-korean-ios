@@ -1264,9 +1264,6 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "Play Juz in \(.applicationName)",
                 "Play Para in \(.applicationName)",
                 "Play Juzz number in \(.applicationName)",
-                // Build 11 (B21): the juzz slot, so Siri fills the number.
-                "Play Juzz \(.$juzz) in \(.applicationName)",
-                "Play Juz \(.$juzz) in \(.applicationName)",
                 // Build 11 (B28): Korean, Urdu, Bengali, Hindi, Spanish.
                 "\(.applicationName)에서 주즈 재생해 줘",
                 "\(.applicationName)에서 주즈 열어 줘",
@@ -1288,8 +1285,6 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "Open Surah to read in \(.applicationName)",
                 "Open Surah for reading in \(.applicationName)",
                 "Show Surah for reading in \(.applicationName)",
-                // Build 11 (B21): the surah slot, so Siri fills the name.
-                "Open Surah \(.$surah) to read in \(.applicationName)",
                 // Build 11 (B28): Korean, Urdu, Bengali, Hindi, Spanish.
                 "\(.applicationName)에서 수라 읽기로 열어 줘",
                 "\(.applicationName)에서 수라 읽어 줘",
@@ -1311,9 +1306,6 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "Change language in \(.applicationName)",
                 "Change the language in \(.applicationName)",
                 "Switch language in \(.applicationName)",
-                // Build 11 (B21): the language slot, so Siri fills it.
-                "Change language to \(.$language) in \(.applicationName)",
-                "Switch to \(.$language) in \(.applicationName)",
                 // Build 11 (B28): Korean, Urdu, Bengali, Hindi, Spanish.
                 "\(.applicationName)에서 언어 바꿔 줘",
                 "\(.applicationName)에서 언어를 한국어로 바꿔 줘",
@@ -1335,9 +1327,6 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "Change reciter in \(.applicationName)",
                 "Change the reciter in \(.applicationName)",
                 "Switch reciter in \(.applicationName)",
-                // Build 11 (B21): the reciter slot, so Siri fills it.
-                "Change reciter to \(.$reciter) in \(.applicationName)",
-                "Switch reciter to \(.$reciter) in \(.applicationName)",
                 // Build 11 (B28): Korean, Urdu, Bengali, Hindi, Spanish.
                 "\(.applicationName)에서 낭송자 바꿔 줘",
                 "\(.applicationName)에서 낭송자를 바꿔 줘",
