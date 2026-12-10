@@ -89,6 +89,12 @@ final class AudioService: ObservableObject {
     }
 
     private var player: AVPlayer?
+    /// The currently playing separate (translation/Korean) clip player, if
+    /// any. The two Separate functions use their own player so they never
+    /// touch the chapter player — but a local player is invisible to
+    /// stop(), so it is tracked here and paused there. Without this, a
+    /// stop tapped mid-clip left the clip playing until it ended.
+    private var activeSeparatePlayer: AVPlayer?
     private var timeObserver: Any?
     /// Build 11 (A1) — the player the time-observer token belongs to.
     /// The token must be removed from THIS instance, never from the
@@ -854,6 +860,7 @@ final class AudioService: ObservableObject {
         }
         let item = AVPlayerItem(url: url)
         let translationPlayer = AVPlayer(playerItem: item)
+        activeSeparatePlayer = translationPlayer
         translationPlayer.defaultRate = Float(playbackSpeed)
         translationPlayer.play()
         translationPlayer.rate = Float(playbackSpeed)
@@ -865,26 +872,27 @@ final class AudioService: ObservableObject {
             // No duration = the file did not load: read the translation
             // aloud instead of silently waiting 2 seconds.
             translationPlayer.pause()
+            activeSeparatePlayer = nil
             await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
             return
         }
         translationPlayer.pause()
+        activeSeparatePlayer = nil
     }
 
     /// Korean ayah audio for chapter-audio reciters (Afasy/Saud) in the
     /// paired mode. Uses its OWN player and waits for the file's duration,
     /// so it never touches the chapter player — same pattern as
     /// playTranslationVoiceSeparate. A file that fails to load is skipped
-    /// (the Arabic already played) and the error is shown. Known wart,
-    /// shared with the translation separate player: a stop tapped during
-    /// the Korean clip does not silence this local player until the clip
-    /// ends (a few seconds).
+    /// (the Arabic already played) and the error is shown. The player is
+    /// tracked in activeSeparatePlayer so stop() silences it at once.
     private func playKoreanAyahAudioSeparate(surah: Int, ayah: Int) async {
         let generation = playbackGeneration
         guard let url = DownloadStore.shared.localKoreanFileURL(surah: surah, ayah: ayah)
             ?? QuranApiService.buildKoreanAyahAudioURL(surahNumber: surah, ayahNumber: ayah) else { return }
         let item = AVPlayerItem(url: url)
         let koreanPlayer = AVPlayer(playerItem: item)
+        activeSeparatePlayer = koreanPlayer
         koreanPlayer.defaultRate = Float(playbackSpeed)
         koreanPlayer.play()
         koreanPlayer.rate = Float(playbackSpeed)
@@ -897,9 +905,11 @@ final class AudioService: ObservableObject {
             // move on instead of waiting on a dead file.
             audioError = "Korean audio failed to load"
             koreanPlayer.pause()
+            activeSeparatePlayer = nil
             return
         }
         koreanPlayer.pause()
+        activeSeparatePlayer = nil
     }
 
     // MARK: - One-shot translation playback (build 2)
@@ -1527,6 +1537,8 @@ final class AudioService: ObservableObject {
         removeTimeObserver()
         player?.pause()
         player = nil
+        activeSeparatePlayer?.pause()
+        activeSeparatePlayer = nil
         isPlaying = false
         isLoading = false
         audioError = nil

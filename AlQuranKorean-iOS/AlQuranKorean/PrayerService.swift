@@ -15,7 +15,11 @@ struct AladhanTimings: Decodable {
             let Maghrib: String
             let Isha: String
         }
+        struct Meta: Decodable {
+            let timezone: String?
+        }
         let timings: Timings
+        let meta: Meta?
     }
     let data: Data
 }
@@ -63,7 +67,13 @@ final class PrayerService {
         let t = decoded.data.timings
         let timeFormatter = DateFormatter()
         timeFormatter.dateFormat = "HH:mm"
-        let calendar = Calendar.current
+        // The timings are wall-clock times in the CITY's timezone, not
+        // the device's: build the dates in the city's zone (from
+        // meta.timezone) so the NEXT highlight compares like with like.
+        var calendar = Calendar.current
+        if let tzID = decoded.data.meta?.timezone, let tz = TimeZone(identifier: tzID) {
+            calendar.timeZone = tz
+        }
         func date(for hhmm: String) -> Date? {
             guard let base = timeFormatter.date(from: String(hhmm.prefix(5))) else { return nil }
             let comps = calendar.dateComponents([.hour, .minute], from: base)

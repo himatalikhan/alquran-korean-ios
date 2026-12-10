@@ -285,10 +285,10 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
         switch self { case .korean: return "이 페이지 재생"; case .urdu: return "یہ صفحہ چلائیں"; case .english: return "Play this page"; case .hindi: return "यह पृष्ठ चलाएँ"; case .spanish: return "Reproducir esta página"; case .bengali: return "এই পৃষ্ঠা চালান" }
     }
     func playingAyahLabel(_ ayah: Int) -> String {
-        switch self { case .korean: return "재생 중인 아야 \(ayah)"; case .urdu: return "آیت \(ayah) چل رہی ہے"; case .english: return "Playing Ayah \\(ayah)"; case .hindi: return "आयत \\(ayah) चल रही है"; case .spanish: return "Reproduciendo la Ayah \\(ayah)"; case .bengali: return "আয়াহ \\(ayah) চলছে" }
+        switch self { case .korean: return "재생 중인 아야 \(ayah)"; case .urdu: return "آیت \(ayah) چل رہی ہے"; case .english: return "Playing Ayah \(ayah)"; case .hindi: return "आयत \(ayah) चल रही है"; case .spanish: return "Reproduciendo la Ayah \(ayah)"; case .bengali: return "আয়াহ \(ayah) চলছে" }
     }
     func pageOfLabel(_ page: Int, total: Int) -> String {
-        switch self { case .korean: return "\(page)/\(total) 페이지"; case .urdu: return "صفحہ \(page) از \(total)"; case .english: return "Page \\(page) of \\(total)"; case .hindi: return "पृष्ठ \\(page) / \\(total)"; case .spanish: return "Página \\(page) de \\(total)"; case .bengali: return "পৃষ্ঠা \\(page)/\\(total)" }
+        switch self { case .korean: return "\(page)/\(total) 페이지"; case .urdu: return "صفحہ \(page) از \(total)"; case .english: return "Page \(page) of \(total)"; case .hindi: return "पृष्ठ \(page) / \(total)"; case .spanish: return "Página \(page) de \(total)"; case .bengali: return "পৃষ্ঠা \(page)/\(total)" }
     }
     var bookmarksTitle: String {
         switch self { case .korean: return "책갈피"; case .urdu: return "نشانیاں"; case .english: return "Bookmarks"; case .hindi: return "बुकमार्क"; case .spanish: return "Favoritos"; case .bengali: return "বুকমার্ক" }

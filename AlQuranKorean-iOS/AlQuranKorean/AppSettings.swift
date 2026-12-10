@@ -22,7 +22,7 @@ final class AppSettings: ObservableObject {
                 translationVoice = language.defaultTranslationVoice
             }
             if !language.availableRecitationModes.contains(recitationMode) {
-                recitationMode = .bilingualVerseSync
+                recitationMode = (language == .korean) ? .shatriKoreanVerseSync : .bilingualVerseSync
             }
         }
     }
