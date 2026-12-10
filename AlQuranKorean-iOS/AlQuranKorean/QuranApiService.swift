@@ -99,16 +99,10 @@ final class QuranApiService {
     static func cleanHtmlText(_ raw: String) -> String {
         var text = raw
         // Remove <sup> footnotes entirely, like Android's supFootnoteRegex.
-        // NSRegularExpression with .dotMatchesLineSeparators: a multi-line
-        // <sup>…</sup> block must still match (m-Q4 cold audit: without it
-        // the regex stopped at the first newline and the footnote text
-        // leaked into the ayah). NOTE: .dotMatchesLineSeparators belongs
-        // to NSRegularExpression.Options, not String.CompareOptions, so it
-        // cannot be passed to replacingOccurrences — the fix-round code
-        // did exactly that and the archive build failed on it.
-        if let supRegex = try? NSRegularExpression(pattern: "<sup[^>]*>.*?</sup>", options: [.caseInsensitive, .dotMatchesLineSeparators]) {
-            text = supRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
-        }
+        // .dotMatchesLineSeparators: a multi-line <sup>…</sup> block must
+        // still match (m-Q4 cold audit: without it the regex stopped at
+        // the first newline and the footnote text leaked into the ayah).
+        text = text.replacingOccurrences(of: "<sup[^>]*>.*?</sup>", with: "", options: [.regularExpression, .caseInsensitive, .dotMatchesLineSeparators])
         text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: "&nbsp;", with: " ")
             .replacingOccurrences(of: "&amp;", with: "&")
