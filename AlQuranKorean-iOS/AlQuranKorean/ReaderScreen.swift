@@ -157,6 +157,19 @@ struct ReaderScreen: View {
         // its loading screen on the testers' iPhones (the tap-to-
         // fullscreen bug); the nav-bar hide is the safe, standard one.
         .toolbar {
+            // Build 10 fix — iOS 26 overflow: with five trailing items
+            // the system hid the ••• (and Download) inside its own
+            // overflow menu, so the ••• in the bar was the system's,
+            // not the app's, and tapping it opened nothing. Four items
+            // fit; the ••• goes FIRST so it is the last one the system
+            // would ever hide, and Download lives in the ••• menu
+            // instead. (ToolbarOverflowMenu would need iOS 27; the app
+            // still supports iOS 17, so the fix is fewer items.)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showReaderMenu.toggle() } label: {
+                    Image(systemName: "ellipsis")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { isFullScreen.toggle() } label: {
                     Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
@@ -171,28 +184,6 @@ struct ReaderScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettingsSheet = true } label: {
                     Image(systemName: "textformat.size")
-                }
-            }
-            // Build 5 — offline download of this surah for the current
-            // reciter. Nothing downloads on its own: the user taps here,
-            // and the surah can be deleted from Settings afterwards.
-            ToolbarItem(placement: .topBarTrailing) {
-                if isDownloading {
-                    ProgressView()
-                        .accessibilityLabel(downloadingLabel)
-                } else if isDownloaded {
-                    Image(systemName: "checkmark.circle.fill")
-                        .accessibilityLabel(downloadedLabel)
-                } else {
-                    Button { Task { await downloadCurrentSurah() } } label: {
-                        Image(systemName: "arrow.down.circle")
-                    }
-                    .accessibilityLabel(downloadThisSurahLabel)
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showReaderMenu.toggle() } label: {
-                    Image(systemName: "ellipsis")
                 }
             }
             // When the player bar is hidden (by the Settings toggle or by
@@ -354,23 +345,44 @@ struct ReaderScreen: View {
 
     /// The flat ••• menu, shared by the toolbar ••• button and the
     /// floating fullscreen ••• button: direct rows with a ✓ on the
-    /// selected value, NO nested Picker submenus. It holds display mode,
-    /// recitation mode, repeat, speed and sleep timer. Reciter,
-    /// translation voice, toggles and font sizes live ONLY in the
-    /// settings sheet. In fullscreen the menu also carries the Exit
-    /// fullscreen and Reader-settings rows, since the top bar is hidden.
+    /// selected value, NO nested Picker submenus. It holds the Download
+    /// row, display mode, recitation mode, repeat, speed and sleep
+    /// timer. Reciter, translation voice, toggles and font sizes live
+    /// ONLY in the settings sheet. In fullscreen the menu also carries
+    /// the Exit fullscreen row, since the top bar is hidden; the
+    /// Reader-settings row is in every mode, so settings stay reachable
+    /// even if the AA button ever overflows off the bar.
     @ViewBuilder
     private var readerMenuContent: some View {
+        // Build 10 fix — Download lives here, not in the top bar (see
+        // the toolbar note): five trailing items overflowed on iOS 26
+        // and hid the •••. Tapping the row starts the download and the
+        // panel stays open, so it changes to Downloading… then
+        // Downloaded in place; a failure still shows the alert.
+        Section(downloadLabel) {
+            if isDownloading {
+                HStack {
+                    ProgressView()
+                    Text(downloadingLabel)
+                }
+            } else if isDownloaded {
+                Label(downloadedLabel, systemImage: "checkmark.circle.fill")
+            } else {
+                Button { Task { await downloadCurrentSurah() } } label: {
+                    Label(downloadThisSurahLabel, systemImage: "arrow.down.circle")
+                }
+            }
+        }
         if isFullScreen {
-            // These two leave the menu (exit fullscreen / open the
-            // settings sheet), so they close it; every other row keeps
-            // it open.
+            // This one leaves the menu (exit fullscreen), so it closes
+            // it; every other row keeps it open.
             Button { showReaderMenu = false; exitFullScreen() } label: {
                 Label(exitFullScreenLabel, systemImage: "arrow.down.right.and.arrow.up.left")
             }
-            Button { showReaderMenu = false; showSettingsSheet = true } label: {
-                Label(settings.language.readerSettingsTitle, systemImage: "textformat.size")
-            }
+        }
+        // Reader settings leaves the menu too (opens the sheet).
+        Button { showReaderMenu = false; showSettingsSheet = true } label: {
+            Label(settings.language.readerSettingsTitle, systemImage: "textformat.size")
         }
         Section(settings.language.displayModeLabel) {
             ForEach(DisplayMode.allCases, id: \.self) { mode in
