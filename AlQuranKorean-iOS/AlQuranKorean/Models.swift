@@ -372,11 +372,12 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     }
 
     /// Translation voices offered for this interface language. Korean-only
-    /// options (QuranEnc voice) are not shown for Urdu/English, and Urdu /
-    /// English voices are not shown for Korean.
+    /// options (device TTS and the recorded Korean voice) are not shown
+    /// for Urdu/English, and Urdu / English voices are not shown for
+    /// Korean. Build 11 — the QuranEnc voice is never offered: it 404s.
     var availableTranslationVoices: [TranslationVoice] {
         switch self {
-        case .korean: return [.device, .koreanQuranEnc]
+        case .korean: return [.device, .koreanRecorded]
         case .urdu: return [.device, .urduShamshad]
         case .english: return [.device, .englishIbrahimWalk]
         case .hindi: return [.device]
@@ -385,32 +386,38 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// Default translation voice for this interface language (build 8):
-    /// Shamshad for Urdu, Ibrahim Walk for English, QuranEnc for Korean,
-    /// device TTS for Hindi/Spanish/Bengali. Used when a stored voice is
-    /// not offered in the new language after a language switch.
+    /// Default translation voice for this interface language (build 8,
+    /// build 11 for Korean): Shamshad for Urdu, Ibrahim Walk for
+    /// English, device TTS for Korean (build 11 — QuranEnc 404s, so the
+    /// recorded Korean voice is opt-in only) and for Hindi/Spanish/
+    /// Bengali. Used when a stored voice is not offered in the new
+    /// language after a language switch.
     var defaultTranslationVoice: TranslationVoice {
         switch self {
         case .urdu: return .urduShamshad
         case .english: return .englishIbrahimWalk
-        case .korean: return .koreanQuranEnc
+        case .korean: return .device
         case .hindi, .spanish, .bengali: return .device
         }
     }
 
-    /// Recitation modes offered for this interface language. The three
-    /// Korean audio choices (Saud + Korean, Arabic + Korean, Waheed +
-    /// Korean) are Korean-only, so they are listed only when the interface
-    /// is Korean — and first, in that order.
+    /// Recitation modes offered for this interface language. Build 11 —
+    /// the Korean interface offers exactly 5, in this order: Waheed +
+    /// Korean, Saud + Korean, Arabic + Korean (paired, Settings reciter),
+    /// Arabic only, translation only. Every Korean mode is Korean-only:
+    /// non-Korean interfaces offer only Arabic + Translation and
+    /// Arabic only.
     var availableRecitationModes: [RecitationMode] {
         switch self {
-        case .korean: return [.saudAlShuraimFullSurah, .shatriKoreanVerseSync, .aswatFullSurah, .bilingualVerseSync, .arabicVerseSync, .koreanVerseSync]
-        default: return RecitationMode.allCases.filter { $0 != .aswatFullSurah && $0 != .saudAlShuraimFullSurah && $0 != .shatriKoreanVerseSync }
+        case .korean: return [.aswatFullSurah, .saudAlShuraimFullSurah, .shatriKoreanVerseSync, .arabicVerseSync, .koreanVerseSync]
+        default: return RecitationMode.allCases.filter { $0 != .aswatFullSurah && $0 != .saudAlShuraimFullSurah && $0 != .shatriKoreanVerseSync && $0 != .koreanVerseSync }
         }
     }
     var isRTL: Bool { self == .urdu }
     static func from(code: String?) -> AppLanguage {
-        AppLanguage(rawValue: code ?? "") ?? .korean
+        // Build 11 — an unrecognised code falls back to English (the
+        // documented first-launch fallback), never Korean.
+        AppLanguage(rawValue: code ?? "") ?? .english
     }
     /// Build 8 — first launch, nothing saved yet: the first of the
     /// iPhone's preferred languages (Locale.preferredLanguages, e.g.
@@ -759,13 +766,18 @@ enum QuranReciter: String, Codable, CaseIterable, Identifiable {
 /// Voice used to read the translation aloud after each Arabic ayah
 /// (bilingual / translation modes). Recorded voices are real per-ayah
 /// MP3s, verified live on 2026-11-30 — EveryAyah hosts Urdu and English
-/// translation audio; QuranEnc hosts NO Korean translation audio (404),
-/// so that option falls back to the device voice.
+/// translation audio. Build 11 — the recorded Korean voice
+/// (.koreanRecorded) is Zubair's own 2000 recording, served per ayah
+/// from the Cloudflare Worker (QuranApiService.buildKoreanAyahAudioURL);
+/// QuranEnc hosts NO Korean translation audio (404), so .koreanQuranEnc
+/// is kept only so stored values still decode — it is never offered
+/// anywhere and migrates to device TTS on load (AppSettings).
 enum TranslationVoice: String, CaseIterable, Identifiable {
     case device = "device"               // device TTS, in the interface language
     case urduShamshad = "urdu_shamshad" // EveryAyah: Shamshad Ali Khan, 46kbps
     case englishIbrahimWalk = "english_ibrahim_walk" // EveryAyah: Ibrahim Walk, Saheeh Intl.
-    case koreanQuranEnc = "korean_quranenc"          // QuranEnc (unavailable — falls back to device voice)
+    case koreanQuranEnc = "korean_quranenc"          // QuranEnc (unavailable — kept for stored values only, never offered)
+    case koreanRecorded = "korean_recorded"          // Cloudflare Worker: recorded Korean, per ayah
 
     var id: String { rawValue }
 
@@ -797,6 +809,12 @@ enum TranslationVoice: String, CaseIterable, Identifiable {
         case (.koreanQuranEnc, .hindi): return "कोरियाई — QuranEnc"
         case (.koreanQuranEnc, .spanish): return "Coreano — QuranEnc"
         case (.koreanQuranEnc, .bengali): return "কোরীয় — QuranEnc"
+        case (.koreanRecorded, .korean): return "한국어 녹음"
+        case (.koreanRecorded, .urdu): return "کورین — ریکارڈ شدہ"
+        case (.koreanRecorded, .english): return "Korean — Recorded"
+        case (.koreanRecorded, .hindi): return "कोरियाई — रिकॉर्डेड"
+        case (.koreanRecorded, .spanish): return "Coreano — Grabado"
+        case (.koreanRecorded, .bengali): return "কোরীয় — রেকর্ড করা"
         }
     }
 
@@ -810,12 +828,19 @@ enum TranslationVoice: String, CaseIterable, Identifiable {
     }
 
     /// Language of the translation this voice reads — for the TTS fallback.
-    var language: AppLanguage {
+    /// Build 11 — nil for .device: the device voice reads in the
+    /// interface language, so there is no voice language to return
+    /// (returning .korean was a trap for future callers). The only
+    /// consumer (AudioService.voiceForTranslation) returns early for
+    /// .device and compares this with ==, which still compiles with an
+    /// Optional on the left-hand side.
+    var language: AppLanguage? {
         switch self {
         case .urduShamshad: return .urdu
         case .englishIbrahimWalk: return .english
         case .koreanQuranEnc: return .korean
-        case .device: return .korean // unused; device voice uses the interface language
+        case .koreanRecorded: return .korean
+        case .device: return nil
         }
     }
 }
@@ -929,14 +954,18 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
         case (.shatriKoreanVerseSync, .bengali): return "আরবি + কোরিয়ান"
         }
     }
-    var reciterLabel: String {
+    /// Build 11 — label shown in the player bar / Now Playing for this
+    /// mode. The Arabic in the verse-sync modes (including the paired
+    /// Arabic + Korean mode) is read by the reciter chosen in Settings,
+    /// so those return that reciter's title — never a hardcoded Shatri.
+    /// The full-surah modes keep their mode-specific labels (Saud /
+    /// Waheed); translation-only has no Arabic reciter.
+    func reciterLabel(for reciter: QuranReciter) -> String {
         switch self {
-        case .bilingualVerseSync: return "Abu Bakr Al-Shatri"
-        case .arabicVerseSync: return "Abu Bakr Al-Shatri"
+        case .bilingualVerseSync, .arabicVerseSync, .shatriKoreanVerseSync: return reciter.title
         case .koreanVerseSync: return "Translation voice"
         case .aswatFullSurah: return "Waheed Zafar Qasmi + Korean"
         case .saudAlShuraimFullSurah: return "Saud Al-Shuraim + Korean"
-        case .shatriKoreanVerseSync: return "Arabic + Korean"
         }
     }
 }

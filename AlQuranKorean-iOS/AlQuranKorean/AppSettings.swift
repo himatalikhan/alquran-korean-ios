@@ -91,7 +91,8 @@ final class AppSettings: ObservableObject {
     /// mode (build 8). Only fresh installs get this: saved values in
     /// UserDefaults are untouched, and the language didSet above resets
     /// it to .bilingualVerseSync for non-Korean interfaces, where the
-    /// Korean-only modes are not offered.
+    /// Korean-only modes are not offered. Build 11 — init applies the
+    /// same reset, since didSet does not run inside init.
     @Published var recitationMode: RecitationMode = .shatriKoreanVerseSync {
         didSet { defaults.set(recitationMode.rawValue, forKey: "recitation_mode") }
     }
@@ -206,6 +207,9 @@ final class AppSettings: ObservableObject {
         if let raw = defaults.string(forKey: "quran_reciter"), let r = QuranReciter(rawValue: raw) { quranReciter = r }
         if let raw = defaults.string(forKey: "translation_voice") {
             if raw == "urdu_farhat" { translationVoice = .urduShamshad; defaults.set(TranslationVoice.urduShamshad.rawValue, forKey: "translation_voice") }
+            // Build 11 — a stored QuranEnc voice points at a 404 and is
+            // never offered any more: migrate it to device TTS.
+            else if raw == TranslationVoice.koreanQuranEnc.rawValue { translationVoice = .device; defaults.set(TranslationVoice.device.rawValue, forKey: "translation_voice") }
             else if let v = TranslationVoice(rawValue: raw) { translationVoice = v }
         }
         if defaults.object(forKey: "auto_scroll_audio_sync") != nil { autoScrollOnAudioSync = defaults.bool(forKey: "auto_scroll_audio_sync") }
@@ -220,11 +224,13 @@ final class AppSettings: ObservableObject {
         if let raw = defaults.string(forKey: "selected_prayer_city_id") { selectedPrayerCityId = raw }
         if defaults.object(forKey: "is_simple_mode") != nil { simpleMode = defaults.bool(forKey: "is_simple_mode") }
         if defaults.object(forKey: "daily_reminder_enabled") != nil { dailyReminderEnabled = defaults.bool(forKey: "daily_reminder_enabled") }
-        if defaults.object(forKey: "daily_reminder_hour") != nil { dailyReminderHour = defaults.integer(forKey: "daily_reminder_hour") }
-        if defaults.object(forKey: "daily_reminder_minute") != nil { dailyReminderMinute = defaults.integer(forKey: "daily_reminder_minute") }
+        if defaults.object(forKey: "daily_reminder_hour") != nil { dailyReminderHour = min(max(defaults.integer(forKey: "daily_reminder_hour"), 0), 23) }
+        if defaults.object(forKey: "daily_reminder_minute") != nil { dailyReminderMinute = min(max(defaults.integer(forKey: "daily_reminder_minute"), 0), 59) }
         if let raw = defaults.string(forKey: "daily_reminder_portion"), let p = ReminderPortion(rawValue: raw) { dailyReminderPortion = p }
         if defaults.object(forKey: "last_surah") != nil { lastSurahNumber = max(1, min(114, defaults.integer(forKey: "last_surah"))) }
-        if defaults.object(forKey: "last_ayah") != nil { lastAyahNumber = max(1, defaults.integer(forKey: "last_ayah")) }
+        // Build 11 — clamp the saved ayah to the surah's own ayah count
+        // as well as to 1 (lastSurahNumber is already clamped above).
+        if defaults.object(forKey: "last_ayah") != nil { lastAyahNumber = max(1, min(SurahCatalog.surah(number: lastSurahNumber)?.ayahCount ?? 1, defaults.integer(forKey: "last_ayah"))) }
         // Build 8 — property observers do not fire inside init, so the
         // language didSet above cannot fix a voice the current language
         // does not offer. Fresh installs default to .urduShamshad, which
@@ -240,8 +246,11 @@ final class AppSettings: ObservableObject {
         // Shamshad Ali Khan. The build-8 default change only reached
         // fresh installs. Migrate once: a stored device voice becomes
         // the current language's default (Shamshad for Urdu, Ibrahim
-        // Walk for English, QuranEnc for Korean). Anyone who wants the
-        // device voice can still pick it in Settings afterwards.
+        // Walk for English, device voice for Korean — build 11 changed
+        // the Korean default from QuranEnc to .device, so this is a
+        // no-op for Korean and can never convert a stored .device to
+        // QuranEnc). Anyone who wants the device voice can still pick
+        // it in Settings afterwards.
         if defaults.object(forKey: "translation_voice_migrated_v10") == nil {
             defaults.set(true, forKey: "translation_voice_migrated_v10")
             if translationVoice == .device {
@@ -249,11 +258,24 @@ final class AppSettings: ObservableObject {
                 defaults.set(translationVoice.rawValue, forKey: "translation_voice")
             }
         }
+        // Build 11 — a stored Korean-only mode must not survive into a
+        // non-Korean interface: fresh installs default to the paired
+        // mode (.shatriKoreanVerseSync) and didSet does not run inside
+        // init, so fix it here. The language didSet does the same fix
+        // on later language switches (it resets any mode the new
+        // language does not offer to .bilingualVerseSync).
+        if language != .korean && (recitationMode == .shatriKoreanVerseSync || recitationMode == .saudAlShuraimFullSurah || recitationMode == .aswatFullSurah) {
+            recitationMode = .bilingualVerseSync
+            defaults.set(RecitationMode.bilingualVerseSync.rawValue, forKey: "recitation_mode")
+        }
     }
 
     func markReading(surah: Int, ayah: Int) {
         lastSurahNumber = surah
-        lastAyahNumber = ayah
+        // Build 11 — clamp the ayah to the surah's own ayah count, so a
+        // stored or passed ayah beyond the surah can never persist.
+        let ayahCount = SurahCatalog.surah(number: surah)?.ayahCount ?? 1
+        lastAyahNumber = max(1, min(ayahCount, ayah))
     }
 }
 
@@ -263,13 +285,23 @@ final class AppSettings: ObservableObject {
 final class BookmarkStore: ObservableObject {
     static let shared = BookmarkStore()
     @Published private(set) var bookmarks: [Bookmark] = []
+    /// Build 11 (C18) — set when the stored bookmarks JSON fails to
+    /// decode. While set, save() never writes, so a corrupt stored file
+    /// stays intact for a future build to recover instead of being
+    /// overwritten with the (empty) in-memory list. In-memory toggles
+    /// still work during the session; they are just not persisted
+    /// until the stored data can be read again.
+    private var bookmarksLoadFailed = false
     private let key = "bookmarks_json"
     private let defaults = UserDefaults.standard
 
     private init() {
-        if let data = defaults.data(forKey: key),
-           let decoded = try? JSONDecoder().decode([Bookmark].self, from: data) {
-            bookmarks = decoded
+        if let data = defaults.data(forKey: key) {
+            if let decoded = try? JSONDecoder().decode([Bookmark].self, from: data) {
+                bookmarks = decoded
+            } else {
+                bookmarksLoadFailed = true
+            }
         }
     }
 
@@ -287,6 +319,9 @@ final class BookmarkStore: ObservableObject {
     }
 
     private func save() {
+        // Build 11 (C18) — never overwrite the stored bookmarks after
+        // a failed load: the stored JSON may still be recoverable.
+        guard !bookmarksLoadFailed else { return }
         if let data = try? JSONEncoder().encode(bookmarks) {
             defaults.set(data, forKey: key)
         }

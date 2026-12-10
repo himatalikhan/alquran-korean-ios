@@ -610,6 +610,16 @@ enum TransliterationGenerator {
                 seps.append(.first)
                 continue
             }
+            // Build 11 (C2) — guard the previous-word lookup: when the
+            // previous rendered word is empty (a bare article/wasla
+            // word), endKind([]) returns .consonant and
+            // `render[i - 1].count - 1` would be -1. Treat the word as
+            // standalone instead of joining onto nothing.
+            guard i > 0, render.count > i - 1, !render[i - 1].isEmpty else {
+                render.append(w)
+                seps.append(.space)
+                continue
+            }
             let ek = endKind(render[i - 1])
             // Idgham / iqlab: word-final nun (sukun or tanwin) before
             // l/r/y/w/m/n/b.
@@ -1022,8 +1032,13 @@ enum TransliterationGenerator {
     ]
 
     /// Composes one Hangul syllable: U+AC00 + (onset * 21 + vowel) * 28 + batchim.
+    /// Build 11 (C1) — was the app's only force unwrap (`!`): a bad
+    /// table value would have trapped. An out-of-range index now falls
+    /// back to the Unicode replacement character instead of crashing.
     private static func compose(onset: Int, vowel: Int, batchim: Int = 0) -> Character {
-        let scalar = Unicode.Scalar(0xAC00 + (onset * 21 + vowel) * 28 + batchim)!
+        guard let scalar = Unicode.Scalar(0xAC00 + (onset * 21 + vowel) * 28 + batchim) else {
+            return "�"
+        }
         return Character(scalar)
     }
 

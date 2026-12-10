@@ -27,11 +27,6 @@ final class AudioService: ObservableObject {
     /// player-bar translation buttons, build 2); nil for all other
     /// playback, so the UI can show which translation is playing.
     @Published private(set) var playingTranslationLanguage: AppLanguage?
-    /// True while the Korean translation phase of the Shatri + Korean mode
-    /// is playing (Shatri's Arabic ayah finished, R2 Korean ayah audio
-    /// playing). currentAyah stays on the ayah through both phases, so
-    /// the highlight and auto-scroll do not move between them.
-    @Published private(set) var isPlayingKoreanTranslation = false
     /// Build 10 — seek slider position (seconds into the current clip,
     /// or into the whole-surah file for chapter/full-surah audio) and
     /// its duration, published by the periodic time observer. Duration
@@ -58,6 +53,9 @@ final class AudioService: ObservableObject {
     private var sleepTimerTask: Task<Void, Never>?
     private var statusObservation: NSKeyValueObservation?
     private var translationStatusObservation: NSKeyValueObservation?
+    /// Build 11 (C14) — full-surah audio has one item per part, so one
+    /// observation cannot watch them all; each part gets its own.
+    private var fullSurahStatusObservations: [NSKeyValueObservation] = []
     /// Block-based NotificationCenter tokens MUST be kept: the token is
     /// thrown away at every addObserver call below, so the end-of-item
     /// notification is either lost (no auto-advance) or leaks a new
@@ -79,10 +77,11 @@ final class AudioService: ObservableObject {
     }
     /// QuranEnc hosts NO translation audio for korean_rwwad / korean_hamid
     /// (verified live: 001001.mp3 is HTTP 404), nor for Urdu/English
-    /// editions — so the translation voice must be probed, and when it is
-    /// missing the app reads the translation aloud with on-device speech
-    /// instead of stalling on a dead file.
-    private var translationAudioAvailable: Bool?
+    /// editions — so when no recorded voice exists the app reads the
+    /// translation aloud with on-device speech instead of stalling on
+    /// a dead file. Build 11 (C16) — the QuranEnc probe is gone: it
+    /// must never run for Korean, and its cached result went stale
+    /// when the Korean edition changed.
     private let speechSynthesizer = AVSpeechSynthesizer()
     private var speechDelegate: SpeechFinishDelegate?
     @Published var playbackSpeed: Double = 1.0 {
@@ -91,6 +90,10 @@ final class AudioService: ObservableObject {
 
     private var player: AVPlayer?
     private var timeObserver: Any?
+    /// Build 11 (A1) — the player the time-observer token belongs to.
+    /// The token must be removed from THIS instance, never from the
+    /// current player (every play function replaces the player first).
+    private var timeObserverPlayer: AVPlayer?
     private var ayahs: [AyahItem] = []
     private var timings: [VerseTiming] = []
     private var settings: AppSettings { AppSettings.shared }
@@ -147,7 +150,7 @@ final class AudioService: ObservableObject {
                 // names that reciter.
                 info[MPMediaItemPropertyArtist] = "\(settings.quranReciter.title) + Korean"
             } else {
-                info[MPMediaItemPropertyArtist] = mode.reciterLabel
+                info[MPMediaItemPropertyArtist] = mode.reciterLabel(for: settings.quranReciter)
             }
             info[MPMediaItemPropertyAlbumTitle] = "Al Quran"
         }
@@ -205,9 +208,14 @@ final class AudioService: ObservableObject {
         // currentSurah set and no player, so the bar's play button called
         // resume() (a no-op with player == nil) and playback looked dead
         // for good. Clear the stranded state so the bar restarts cleanly.
+        // Build 11 (B10) — a Next during the intro also bumps the
+        // generation, but it already started the next ayah's playback:
+        // only clear the stranded state when no player is active.
         guard generation == playbackGeneration else {
-            currentSurah = nil
-            currentAyah = nil
+            if player == nil {
+                currentSurah = nil
+                currentAyah = nil
+            }
             isLoading = false
             return
         }
@@ -308,7 +316,14 @@ final class AudioService: ObservableObject {
     private func playIntroClip(url: URL, generation: Int) async {
         guard generation == playbackGeneration else { return }
         let item = AVPlayerItem(url: url)
-        player = AVPlayer(playerItem: item)
+        // Build 11 (A1) — remove the old player's time observer BEFORE
+        // replacing the player, or the token is removed from the wrong
+        // player and the app terminates.
+        removeTimeObserver()
+        // Build 11 (B10) — capture the intro player locally and poll
+        // THAT instance below, not the current player.
+        let introPlayer = AVPlayer(playerItem: item)
+        player = introPlayer
         player?.defaultRate = Float(playbackSpeed)
         player?.play()
         player?.rate = Float(playbackSpeed)
@@ -323,7 +338,9 @@ final class AudioService: ObservableObject {
                    item.currentTime().seconds >= duration - 0.15 {
                     return
                 }
-                if player?.timeControlStatus == .playing {
+                // Build 11 (B10) — poll the intro clip's own player:
+                // the shared player may already be the next ayah's.
+                if introPlayer.timeControlStatus == .playing {
                     waitedPlaying += 0.2
                     if waitedPlaying > 60 { return }
                 }
@@ -365,6 +382,9 @@ final class AudioService: ObservableObject {
             return
         }
         let item = AVPlayerItem(url: url)
+        // Build 11 (A1) — remove the old player's time observer BEFORE
+        // replacing the player.
+        removeTimeObserver()
         player = AVPlayer(playerItem: item)
         player?.defaultRate = Float(playbackSpeed)
         isPlaying = true
@@ -380,7 +400,7 @@ final class AudioService: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if observed.status == .failed {
-                    self.handlePlaybackFailure(error: observed.error?.localizedDescription ?? "Audio failed to load")
+                    self.handlePlaybackFailure(error: observed.error?.localizedDescription ?? "Audio failed to load", underlyingError: observed.error)
                 } else if observed.status == .readyToPlay {
                     self.cancelReconnect()
                 }
@@ -395,8 +415,25 @@ final class AudioService: ObservableObject {
             await player?.seek(to: CMTime(seconds: Double(timing.timestampFromMs) / 1000.0, preferredTimescale: 1000))
             player?.play()
             player?.rate = Float(playbackSpeed)
-            let spanMs = max(500, timing.timestampToMs - timing.timestampFromMs)
-            try? await Task.sleep(nanoseconds: UInt64(Double(spanMs) * 1_000_000 / max(0.5, playbackSpeed)))
+            // Build 11 (B12) — track position instead of sleeping the
+            // ayah's span: a ±10 s seek moves the player, so the old
+            // sleep desynced highlight/advance from the audio. Poll
+            // the chapter player's currentTime against this ayah's end
+            // time (same pattern as waitForSeparatePlayer); a paused
+            // player does not count toward the cap.
+            let ayahStartSeconds = Double(timing.timestampFromMs) / 1000.0
+            let ayahEndSeconds = Double(timing.timestampToMs) / 1000.0
+            var waitedPlaying: TimeInterval = 0
+            let chapterCap = max(5.0, (ayahEndSeconds - ayahStartSeconds) / max(0.5, playbackSpeed) + 20)
+            while generation == playbackGeneration {
+                let position = player?.currentTime().seconds ?? 0
+                if position.isFinite, position >= ayahEndSeconds - 0.15 { break }
+                if player?.timeControlStatus == .playing {
+                    waitedPlaying += 0.2
+                    if waitedPlaying > chapterCap { break }
+                }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
             guard generation == playbackGeneration else { return }
             if mode == .bilingualVerseSync {
                 // Pause the chapter player while the translation plays on
@@ -424,10 +461,6 @@ final class AudioService: ObservableObject {
     private func playAyah(surah: Int, ayah: Int) async {
         removeNotificationObservers()
         currentAyah = ayah
-        // A new ayah starts with its Arabic phase (also when Next/Previous
-        // is tapped during the Korean phase): the Korean flag belongs to
-        // the phase that just ended.
-        isPlayingKoreanTranslation = false
         // Build 7 — generation stamp for this ayah's observers. A stop
         // and restart leaves already-dispatched end-of-item Tasks in
         // flight; without this check they run against the NEW playback,
@@ -471,13 +504,16 @@ final class AudioService: ObservableObject {
                 if observed.status == .failed {
                     // Build 10 — a failed clip retries with backoff
                     // instead of stopping with an error.
-                    self.handlePlaybackFailure(error: observed.error?.localizedDescription ?? "Audio failed to load")
+                    self.handlePlaybackFailure(error: observed.error?.localizedDescription ?? "Audio failed to load", underlyingError: observed.error)
                 } else if observed.status == .readyToPlay {
                     // The item loaded: a retry chain (if any) ends here.
                     self.cancelReconnect()
                 }
             }
         }
+        // Build 11 (A1) — remove the old player's time observer BEFORE
+        // replacing the player.
+        removeTimeObserver()
         player = AVPlayer(playerItem: item)
         player?.defaultRate = Float(playbackSpeed)
         player?.play()
@@ -500,7 +536,7 @@ final class AudioService: ObservableObject {
                 guard let self, generation == self.playbackGeneration else { return }
                 // Build 10 — a failed clip retries with backoff instead
                 // of stopping with an error.
-                self.handlePlaybackFailure(error: (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription ?? "Audio failed to load")
+                self.handlePlaybackFailure(error: (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription ?? "Audio failed to load", underlyingError: note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)
             }
         }
         updateNowPlaying(surah: SurahCatalog.surah(number: surah), ayah: ayah)
@@ -522,27 +558,6 @@ final class AudioService: ObservableObject {
                     self.advanceAfterAyah()
                 }
             }
-        }
-    }
-
-    /// HEAD-probe the translation audio file once per session. Android
-    /// probes the same URL and skips the voice when it is missing; iOS did
-    /// not, so bilingual mode stalled on ayah 1 waiting for a file that
-    /// does not exist.
-    private func probeTranslationAudioIfNeeded() async {
-        if translationAudioAvailable != nil { return }
-        guard let url = QuranApiService.buildQuranEncVerseAudioURL(
-            editionKey: settings.koreanEdition.apiKey, surahNumber: 1, ayahNumber: 1) else {
-            translationAudioAvailable = false; return
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "HEAD"
-        request.timeoutInterval = 10
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            translationAudioAvailable = (response as? HTTPURLResponse)?.statusCode == 200
-        } catch {
-            translationAudioAvailable = false
         }
     }
 
@@ -656,16 +671,6 @@ final class AudioService: ObservableObject {
             if generation == playbackGeneration { advanceAfterAyah() }
             return
         }
-        // Korean QuranEnc audio does not exist (verified 404) — fall back
-        // to the device voice in Korean instead of stalling.
-        if voice == .koreanQuranEnc {
-            await probeTranslationAudioIfNeeded()
-            if translationAudioAvailable == false {
-                await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
-                if generation == playbackGeneration { advanceAfterAyah() }
-                return
-            }
-        }
         guard let url = QuranApiService.buildTranslationVoiceURL(
             voice: voice, editionKey: settings.koreanEdition.apiKey, surahNumber: surah, ayahNumber: ayah) else {
             await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
@@ -684,6 +689,9 @@ final class AudioService: ObservableObject {
                 }
             }
         }
+        // Build 11 (A1) — remove the old player's time observer BEFORE
+        // replacing the player.
+        removeTimeObserver()
         player = AVPlayer(playerItem: item)
         player?.defaultRate = Float(playbackSpeed)
         player?.play()
@@ -702,10 +710,11 @@ final class AudioService: ObservableObject {
 
     /// Korean translation phase of the Shatri + Korean mode (build 8):
     /// after Shatri's Arabic ayah finishes, play the same ayah's Korean
-    /// translation from the R2 ayah bucket ("001001.mp3" … "114006.mp3").
+    /// translation from the Cloudflare Worker ("001001.mp3" …
+    /// "114006.mp3", precached when available).
     /// currentAyah stays on the ayah through both phases, so the highlight
-    /// and auto-scroll do not move. If the R2 file fails to load, the error
-    /// is shown and playback advances — never stalls. Same observer
+    /// and auto-scroll do not move. If a clip fails to load it retries
+    /// with backoff like playAyah (build 11, B15) — never stalls. Same observer
     /// discipline as playAyah/playTranslationVoice: observers are cleared
     /// at the start, tokens are kept in notificationTokens, and stale
     /// callbacks are ignored via the generation stamp.
@@ -716,47 +725,70 @@ final class AudioService: ObservableObject {
         // or the highlight and auto-scroll would not advance).
         currentAyah = ayah
         let generation = playbackGeneration
-        isPlayingKoreanTranslation = true
-        guard let url = QuranApiService.buildKoreanAyahAudioURL(surahNumber: surah, ayahNumber: ayah) else {
-            isPlayingKoreanTranslation = false
+        // Build 11 (B15) — play a precached clip from disk when one is
+        // there, else stream the Worker clip.
+        guard let url = DownloadStore.shared.localKoreanFileURL(surah: surah, ayah: ayah)
+            ?? QuranApiService.buildKoreanAyahAudioURL(surahNumber: surah, ayahNumber: ayah) else {
             advanceAfterAyah()
             return
         }
         let item = AVPlayerItem(url: url)
+        // Build 11 (C11) — set the audio session like playAyah does;
+        // the Korean-only path used to rely on the init-time session.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        try? AVAudioSession.sharedInstance().setActive(true)
         // If the file cannot load (R2 key missing, network blocked), the
         // status becomes .failed and the end-of-item notification never
-        // fires — show the error and move on instead of stalling.
+        // fires — retry with backoff like playAyah instead of skipping
+        // silently (build 11, B15).
         statusObservation?.invalidate()
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
                 guard let self, generation == self.playbackGeneration else { return }
                 if observed.status == .failed {
-                    self.isPlaying = false
-                    self.isPlayingKoreanTranslation = false
-                    self.audioError = observed.error?.localizedDescription ?? "Korean audio failed to load"
-                    self.advanceAfterAyah()
+                    self.handlePlaybackFailure(error: observed.error?.localizedDescription ?? "Korean audio failed to load", underlyingError: observed.error)
                 }
             }
         }
+        // Build 11 (A1) — remove the old player's time observer BEFORE
+        // replacing the player.
+        removeTimeObserver()
         player = AVPlayer(playerItem: item)
         player?.defaultRate = Float(playbackSpeed)
         player?.play()
         player?.rate = Float(playbackSpeed)
         isPlaying = true
         // Build 10 — seek slider: track this clip's position.
+        // Build 11 (C10) — reset the duration too, like speakTranslation
+        // does, or the slider briefly uses the previous clip's length.
         currentPosition = 0
+        currentDuration = 0
         addTimeObserver()
+        // Build 11 (B15) — ready timeout: a clip that never becomes
+        // ready retries instead of stalling playback forever.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard generation == self.playbackGeneration, self.currentAyah == ayah,
+                  item.status != .readyToPlay else { return }
+            self.handlePlaybackFailure(error: "Korean audio failed to load", underlyingError: item.error)
+        }
+        // Build 11 (B15) — precache the next Korean clips while this
+        // one plays, the way playAyah prefetches 5 ahead.
+        Task { @MainActor in
+            guard let current = self.currentAyah, current >= ayah else { return }
+            await DownloadStore.shared.precacheUpcomingKoreanAyahs(surah: surah, fromAyah: current)
+        }
         observeNotification(name: .AVPlayerItemFailedToPlayToEndTime, object: item) { [weak self] note in
             Task { @MainActor in
                 guard let self, generation == self.playbackGeneration else { return }
-                // Same failure handling as playAyah: show the error, do not
-                // advance here — the status observer advances on failure.
-                // The flag guard stops a late failure callback from
-                // clobbering the next ayah after the status handler
-                // already advanced.
-                guard self.isPlayingKoreanTranslation else { return }
+                // Build 11 (B16) — a late failure from the previous clip
+                // must not clobber the healthy clip now playing: only
+                // act when this item is still the current player item.
+                // (The old flag guard did not prevent this — the flag
+                // was set true again the moment the next clip started.)
+                guard let failedItem = note.object as? AVPlayerItem, failedItem === item,
+                      self.player?.currentItem === item else { return }
                 self.isPlaying = false
-                self.isPlayingKoreanTranslation = false
                 self.audioError = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription ?? "Korean audio failed to load"
             }
         }
@@ -764,7 +796,6 @@ final class AudioService: ObservableObject {
         observeNotification(name: .AVPlayerItemDidPlayToEndTime, object: item) { [weak self] _ in
             Task { @MainActor in
                 guard let self, generation == self.playbackGeneration else { return }
-                self.isPlayingKoreanTranslation = false
                 self.advanceAfterAyah()
             }
         }
@@ -816,13 +847,6 @@ final class AudioService: ObservableObject {
             await speakTranslation(surah: surah, ayah: ayah)
             return
         }
-        if voice == .koreanQuranEnc {
-            await probeTranslationAudioIfNeeded()
-            if translationAudioAvailable == false {
-                await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
-                return
-            }
-        }
         guard let url = QuranApiService.buildTranslationVoiceURL(
             voice: voice, editionKey: settings.koreanEdition.apiKey, surahNumber: surah, ayahNumber: ayah) else {
             await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
@@ -856,10 +880,9 @@ final class AudioService: ObservableObject {
     /// the Korean clip does not silence this local player until the clip
     /// ends (a few seconds).
     private func playKoreanAyahAudioSeparate(surah: Int, ayah: Int) async {
-        isPlayingKoreanTranslation = true
-        defer { isPlayingKoreanTranslation = false }
         let generation = playbackGeneration
-        guard let url = QuranApiService.buildKoreanAyahAudioURL(surahNumber: surah, ayahNumber: ayah) else { return }
+        guard let url = DownloadStore.shared.localKoreanFileURL(surah: surah, ayah: ayah)
+            ?? QuranApiService.buildKoreanAyahAudioURL(surahNumber: surah, ayahNumber: ayah) else { return }
         let item = AVPlayerItem(url: url)
         let koreanPlayer = AVPlayer(playerItem: item)
         koreanPlayer.defaultRate = Float(playbackSpeed)
@@ -889,21 +912,28 @@ final class AudioService: ObservableObject {
     func playTranslationOnly(surah: Int, ayahs: [AyahItem], ayah: Int, language: AppLanguage) async {
         stop()
         self.ayahs = ayahs
-        self.mode = .koreanVerseSync
+        // Build 11 (B4) — do NOT change the recitation mode: forcing
+        // .koreanVerseSync made a later Next / resume play Korean
+        // instead of the tapped language's translation. The run is
+        // tracked by playingTranslationLanguage instead, which stop()
+        // clears and advanceToNextAyah / playPrevious read.
         self.currentSurah = surah
         self.currentAyah = ayah
         self.playingTranslationLanguage = language
         isLoading = true
         let voice = voiceForTranslation(language: language)
-        await playTranslationOneShot(surah: surah, ayah: ayah, voice: voice, language: language)
+        // Build 11 (B4) — run the surah-long chain in the background:
+        // isLoading covers only the first clip's start, not the whole run.
+        Task { await playTranslationOneShot(surah: surah, ayah: ayah, voice: voice, language: language) }
         isLoading = false
     }
 
     /// Recorded voice for a translation language: the voice chosen in
     /// Settings when it reads that language, else the default recorded
     /// voice for the language (Shamshad Ali Khan for Urdu; Ibrahim Walk
-    /// for English; QuranEnc for Korean, which falls back to the device
-    /// voice, since QuranEnc hosts no Korean translation audio).
+    /// for English; Korean recorded clips from the Cloudflare Worker when
+    /// the user picks them, device TTS by default — QuranEnc hosts no
+    /// Korean translation audio, build 11).
     /// Hindi, Spanish and Bengali have no recording, so they use the
     /// device voice. Build 8 — an explicit TTS pick (.device) is
     /// honored in every language, including Urdu: with the stored
@@ -912,11 +942,14 @@ final class AudioService: ObservableObject {
     private func voiceForTranslation(language: AppLanguage) -> TranslationVoice {
         let chosen = settings.translationVoice
         if chosen == .device { return .device }
+        // Build 11 — .koreanQuranEnc is dead (QuranEnc hosts no Korean
+        // audio): a stored legacy value falls back to device TTS.
+        if chosen == .koreanQuranEnc { return .device }
         if chosen.language == language { return chosen }
         switch language {
         case .urdu: return .urduShamshad
         case .english: return .englishIbrahimWalk
-        case .korean: return .koreanQuranEnc
+        case .korean: return .device
         case .hindi: return .device
         case .spanish: return .device
         case .bengali: return .device
@@ -940,14 +973,6 @@ final class AudioService: ObservableObject {
             await advanceTranslation(surah: surah, fromAyah: ayah, voice: voice, language: language, generation: generation)
             return
         }
-        if voice == .koreanQuranEnc {
-            await probeTranslationAudioIfNeeded()
-            if translationAudioAvailable == false {
-                await speakTranslation(surah: surah, ayah: ayah, language: language)
-                await advanceTranslation(surah: surah, fromAyah: ayah, voice: voice, language: language, generation: generation)
-                return
-            }
-        }
         guard let url = QuranApiService.buildTranslationVoiceURL(
             voice: voice, editionKey: settings.koreanEdition.apiKey, surahNumber: surah, ayahNumber: ayah) else {
             await speakTranslation(surah: surah, ayah: ayah, language: language)
@@ -966,6 +991,9 @@ final class AudioService: ObservableObject {
                 }
             }
         }
+        // Build 11 (A1) — remove the old player's time observer BEFORE
+        // replacing the player.
+        removeTimeObserver()
         player = AVPlayer(playerItem: item)
         player?.defaultRate = Float(playbackSpeed)
         player?.play()
@@ -1021,6 +1049,9 @@ final class AudioService: ObservableObject {
         let items = urls.map { AVPlayerItem(url: $0) }
         let firstItem = items[0]
         let lastItem = items[items.count - 1]
+        // Build 11 (A1) — remove the old player's time observer BEFORE
+        // replacing the player.
+        removeTimeObserver()
         if urls.count > 1 {
             player = AVQueuePlayer(items: items)
         } else {
@@ -1028,19 +1059,26 @@ final class AudioService: ObservableObject {
         }
         // A file that cannot load (network blocked, host unreachable)
         // must show its error instead of playing silently forever.
+        // Build 11 (C14) — observe EVERY part's item, not just the
+        // first: a middle part of a multi-part surah can fail too.
         statusObservation?.invalidate()
-        statusObservation = firstItem.observe(\.status, options: [.new]) { [weak self] observed, _ in
-            Task { @MainActor in
-                guard let self else { return }
-                if observed.status == .failed {
-                    // Build 10 — a failed file retries with backoff
-                    // instead of stopping with an error.
-                    self.handlePlaybackFailure(error: observed.error?.localizedDescription ?? "Audio failed to load")
-                } else if observed.status == .readyToPlay {
-                    // The file loaded: a retry chain (if any) ends here.
-                    self.cancelReconnect()
+        statusObservation = nil
+        for observation in fullSurahStatusObservations { observation.invalidate() }
+        fullSurahStatusObservations.removeAll()
+        for partItem in items {
+            fullSurahStatusObservations.append(partItem.observe(\.status, options: [.new]) { [weak self] observed, _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if observed.status == .failed {
+                        // Build 10 — a failed file retries with backoff
+                        // instead of stopping with an error.
+                        self.handlePlaybackFailure(error: observed.error?.localizedDescription ?? "Audio failed to load", underlyingError: observed.error)
+                    } else if observed.status == .readyToPlay {
+                        // The file loaded: a retry chain (if any) ends here.
+                        self.cancelReconnect()
+                    }
                 }
-            }
+            })
         }
         player?.defaultRate = Float(playbackSpeed)
         player?.play()
@@ -1084,6 +1122,7 @@ final class AudioService: ObservableObject {
     private func addTimeObserver() {
         removeTimeObserver()
         guard let player else { return }
+        timeObserverPlayer = player
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor in
@@ -1112,8 +1151,12 @@ final class AudioService: ObservableObject {
 
     private func removeTimeObserver() {
         if let observer = timeObserver {
-            player?.removeTimeObserver(observer)
+            // Build 11 (A1) — remove from the player the token was
+            // added to, not the current player: removing a token from
+            // a different AVPlayer throws NSInvalidArgumentException.
+            (timeObserverPlayer ?? player)?.removeTimeObserver(observer)
             timeObserver = nil
+            timeObserverPlayer = nil
         }
     }
 
@@ -1123,7 +1166,11 @@ final class AudioService: ObservableObject {
         player?.pause()
         speechSynthesizer.pauseSpeaking(at: .word)
         isPlaying = false
-        updateNowPlaying(surah: SurahCatalog.surah(number: currentSurah ?? 1), ayah: currentAyah)
+        // Build 11 (C15) — with nothing loaded there is no Now Playing
+        // to update; the old `currentSurah ?? 1` showed Surah 1.
+        if let surah = currentSurah {
+            updateNowPlaying(surah: SurahCatalog.surah(number: surah), ayah: currentAyah)
+        }
     }
 
     func resume() {
@@ -1146,7 +1193,10 @@ final class AudioService: ObservableObject {
         player.play()
         player.rate = Float(playbackSpeed)
         isPlaying = true
-        updateNowPlaying(surah: SurahCatalog.surah(number: currentSurah ?? 1), ayah: currentAyah)
+        // Build 11 (C15) — skip the Now Playing update when nothing is loaded.
+        if let surah = currentSurah {
+            updateNowPlaying(surah: SurahCatalog.surah(number: surah), ayah: currentAyah)
+        }
     }
 
     func togglePlayPause() {
@@ -1194,7 +1244,10 @@ final class AudioService: ObservableObject {
     }
 
     private func advanceAfterAyah() {
-        guard let surah = currentSurah, let ayah = currentAyah else { return }
+        // Build 11 (C13) — with no ayahs (or no position) there is
+        // nothing to advance to: stop cleanly instead of returning
+        // with isPlaying still true and nothing playing.
+        guard let surah = currentSurah, let ayah = currentAyah, !ayahs.isEmpty else { stop(); return }
         if shouldReplayCurrentAyah() {
             Task { await playAyahForMode(surah: surah, ayah: ayah) }
             return
@@ -1209,6 +1262,14 @@ final class AudioService: ObservableObject {
     private func advanceToNextAyah() {
         guard let surah = currentSurah, let ayah = currentAyah else { return }
         let next = ayah + 1
+        // Build 11 (B4) — a player-bar translation run stays in its
+        // language: play the next ayah's translation, never Arabic.
+        if let language = playingTranslationLanguage {
+            guard next <= ayahs.count else { stop(); return }
+            let voice = voiceForTranslation(language: language)
+            Task { await playTranslationOneShot(surah: surah, ayah: next, voice: voice, language: language) }
+            return
+        }
         guard next <= ayahs.count else { stop(); return }
         if mode.isFullSurahStreaming {
             // One file for the whole surah: seek inside it, don't swap in
@@ -1226,14 +1287,33 @@ final class AudioService: ObservableObject {
     /// repeat count for the new ayah.
     func playNext() {
         cancelReconnect()
+        // Build 11 (B9) — stop the shared TTS voice, or it keeps
+        // speaking over the new ayah. Build 11 (B10) — bump the
+        // generation so a stale intro return cannot replay the start
+        // ayah after a Next during the intro; only when navigation
+        // will actually happen, or a bump with nowhere to go would
+        // stall the current clip's auto-advance.
+        speechSynthesizer.stopSpeaking(at: .immediate)
+        guard currentSurah != nil, currentAyah != nil else { return }
+        playbackGeneration += 1
         repeatAyahPlays = 0
         advanceToNextAyah()
     }
 
     func playPrevious() {
         cancelReconnect()
+        // Build 11 (B9/B10) — same as playNext: silence TTS and bump
+        // the generation so the stale intro cannot replay the start ayah.
+        speechSynthesizer.stopSpeaking(at: .immediate)
         guard let surah = currentSurah, let ayah = currentAyah, ayah > 1 else { return }
+        playbackGeneration += 1
         repeatAyahPlays = 0
+        // Build 11 (B4) — a player-bar translation run stays in its language.
+        if let language = playingTranslationLanguage {
+            let voice = voiceForTranslation(language: language)
+            Task { await playTranslationOneShot(surah: surah, ayah: ayah - 1, voice: voice, language: language) }
+            return
+        }
         if mode.isFullSurahStreaming {
             seekToAyah(ayah - 1)
         } else if settings.quranReciter.isChapterAudio && (mode == .bilingualVerseSync || mode == .arabicVerseSync || mode == .shatriKoreanVerseSync) {
@@ -1247,7 +1327,10 @@ final class AudioService: ObservableObject {
 
     /// Arm (or cancel, with 0) a timer that stops playback after the
     /// given minutes. Called from the three-dots menu when the user
-    /// changes the sleep-timer setting; stop() cancels it.
+    /// changes the sleep-timer setting. Build 11 (B14) — stop() no
+    /// longer cancels it: a timer set in Settings/menu must survive a
+    /// new playback starting. It is cancelled only when it fires, when
+    /// the user turns it off (0), or when a new timer is set.
     func setSleepTimer(minutes: Int) {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
@@ -1255,6 +1338,7 @@ final class AudioService: ObservableObject {
         sleepTimerTask = Task {
             try? await Task.sleep(nanoseconds: UInt64(minutes) * 60_000_000_000)
             guard !Task.isCancelled else { return }
+            self.sleepTimerTask = nil
             stop()
         }
     }
@@ -1293,6 +1377,23 @@ final class AudioService: ObservableObject {
     /// parity: 1.5 s → 30 s, 10 attempts max).
     private static let reconnectDelays: [TimeInterval] = [1.5, 3, 6, 12, 24, 30, 30, 30, 30, 30]
 
+    /// Build 11 (B13) — is this failure permanent (retrying cannot
+    /// help)? A missing file surfaces as an HTTP 4xx, which AVFoundation
+    /// reports as NSURLErrorBadServerResponse (-1011) in the underlying
+    /// error chain; network drops, timeouts and connection losses are
+    /// transient and stay retryable. Walks the NSUnderlyingError chain
+    /// because AVPlayerItem wraps the URL error inside its own -11800.
+    private static func isPermanentPlaybackError(_ error: Error?) -> Bool {
+        var current = error
+        while let nsError = current as NSError? {
+            if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorBadServerResponse { return true }
+            if nsError.code == 404 || nsError.code == 403 || nsError.code == 410 { return true }
+            guard let next = nsError.userInfo[NSUnderlyingErrorKey] as? Error else { return false }
+            current = next
+        }
+        return false
+    }
+
     /// A main-player failure that may be the network: retry the current
     /// ayah with backoff instead of stopping with an error. Only the
     /// main player routes here (playAyah, playChapterSync, playFullSurah
@@ -1300,11 +1401,20 @@ final class AudioService: ObservableObject {
     /// before, and the Korean/translation clips advance as before. When
     /// the attempts run out, the real error is shown and playback is
     /// left stopped. A stop, next or previous cancels the chain.
-    private func handlePlaybackFailure(error: String?) {
+    /// Build 11 (B13) — permanent failures (e.g. a 404 for a missing
+    /// file) are shown immediately instead of retrying 10 times over
+    /// ~2.5 minutes; only transient/network failures retry.
+    private func handlePlaybackFailure(error: String?, underlyingError: Error? = nil) {
         // A retry is already pending for this failure (both the status
         // observer and the failed-to-end notification can fire for one
         // bad item) — do not count it twice.
         guard reconnectTask == nil else { return }
+        if Self.isPermanentPlaybackError(underlyingError) {
+            cancelReconnect()
+            isPlaying = false
+            audioError = error ?? "Audio failed to load"
+            return
+        }
         guard let surah = currentSurah, let ayah = currentAyah else {
             isPlaying = false
             audioError = error
@@ -1383,7 +1493,15 @@ final class AudioService: ObservableObject {
         if mode.isFullSurahStreaming {
             // Without timings (Aswat/Waheed mode) seeking is impossible —
             // do nothing instead of silently playing a different reciter.
-            guard let t = timings.first(where: { $0.ayahNumber == ayah }) else { return }
+            // Build 11 (B11) — the pre-mixed whole-surah file cannot
+            // seek to an ayah, so at least move the reading position
+            // (highlight/scroll/Now Playing); the audio keeps playing
+            // from its current point. Limitation, not a seek.
+            guard let t = timings.first(where: { $0.ayahNumber == ayah }) else {
+                currentAyah = ayah
+                updateNowPlaying(surah: SurahCatalog.surah(number: surah), ayah: ayah)
+                return
+            }
             Task { await player?.seek(to: CMTime(seconds: Double(t.timestampFromMs) / 1000.0, preferredTimescale: 1000)) }
             currentAyah = ayah
         } else {
@@ -1394,21 +1512,22 @@ final class AudioService: ObservableObject {
     func stop() {
         playbackGeneration += 1
         cancelReconnect()
-        sleepTimerTask?.cancel()
-        sleepTimerTask = nil
+        // Build 11 (B14) — the sleep timer is NOT cancelled here: it
+        // survives a new playback and fires on its own schedule.
         repeatAyahPlays = 0
         repeatLoopPlays = 0
         statusObservation?.invalidate()
         statusObservation = nil
         translationStatusObservation?.invalidate()
         translationStatusObservation = nil
+        for observation in fullSurahStatusObservations { observation.invalidate() }
+        fullSurahStatusObservations.removeAll()
         removeNotificationObservers()
         speechSynthesizer.stopSpeaking(at: .immediate)
         removeTimeObserver()
         player?.pause()
         player = nil
         isPlaying = false
-        isPlayingKoreanTranslation = false
         isLoading = false
         audioError = nil
         playingTranslationLanguage = nil
@@ -1544,12 +1663,17 @@ final class DownloadStore: ObservableObject {
     /// The write is atomic, so a concurrent explicit download of the
     /// same surah can never leave a torn file behind.
     private var precacheInFlight: Set<String> = []
+    /// Build 11 (C21) — bumped by deleteAll so a precache already in
+    /// flight stops before writing after a wipe.
+    private var precacheGeneration = 0
 
     func precacheUpcomingAyahs(surah: Int, reciter: QuranReciter, fromAyah: Int, count: Int = 5) async {
         guard !reciter.isChapterAudio else { return }
         guard let ayahCount = SurahCatalog.surah(number: surah)?.ayahCount, fromAyah < ayahCount else { return }
+        let generation = precacheGeneration
         let dir = surahDirectory(surah: surah, reciter: reciter)
         for ayah in (fromAyah + 1)...min(fromAyah + count, ayahCount) {
+            guard generation == precacheGeneration else { return }
             let name = String(format: "%03d%03d", surah, ayah)
             let key = "\(reciter.rawValue)/\(name)"
             guard !precacheInFlight.contains(key) else { continue }
@@ -1560,6 +1684,7 @@ final class DownloadStore: ObservableObject {
             do {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 let (data, response) = try await session.data(from: url)
+                guard generation == precacheGeneration else { precacheInFlight.remove(key); return }
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty else {
                     precacheInFlight.remove(key)
                     continue
@@ -1570,6 +1695,61 @@ final class DownloadStore: ObservableObject {
             }
             precacheInFlight.remove(key)
         }
+    }
+
+    /// Build 11 (B15) — precache the next Korean clips (Cloudflare
+    /// Worker) the way precacheUpcomingAyahs prefetches Arabic audio:
+    /// same lookahead of 5, same atomic writes into the Downloads
+    /// layout (Downloads/korean/<NNN>/), same best-effort failures.
+    /// Precached clips are a playback cache, NOT a recorded download:
+    /// they are never listed in Settings, so there is no persistent
+    /// offline download of Korean clips in this build (deferred —
+    /// DownloadStore's download lists are per-reciter and there is no
+    /// reciter key for Korean).
+    func precacheUpcomingKoreanAyahs(surah: Int, fromAyah: Int, count: Int = 5) async {
+        guard let ayahCount = SurahCatalog.surah(number: surah)?.ayahCount, fromAyah < ayahCount else { return }
+        let generation = precacheGeneration
+        let dir = koreanSurahDirectory(surah: surah)
+        for ayah in (fromAyah + 1)...min(fromAyah + count, ayahCount) {
+            guard generation == precacheGeneration else { return }
+            let name = String(format: "%03d%03d", surah, ayah)
+            let key = "korean/\(name)"
+            guard !precacheInFlight.contains(key) else { continue }
+            let file = dir.appendingPathComponent("\(name).mp3")
+            guard !FileManager.default.fileExists(atPath: file.path) else { continue }
+            guard let url = QuranApiService.buildKoreanAyahAudioURL(surahNumber: surah, ayahNumber: ayah) else { continue }
+            precacheInFlight.insert(key)
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let (data, response) = try await session.data(from: url)
+                guard generation == precacheGeneration else { precacheInFlight.remove(key); return }
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty else {
+                    precacheInFlight.remove(key)
+                    continue
+                }
+                try data.write(to: file, options: [.atomic])
+            } catch {
+                // Best-effort: a failed precache just streams later.
+            }
+            precacheInFlight.remove(key)
+        }
+    }
+
+    /// Precached Korean clip for one ayah, when one is on disk, else nil.
+    /// File-private, like localFileURL.
+    fileprivate func localKoreanFileURL(surah: Int, ayah: Int) -> URL? {
+        let file = koreanSurahDirectory(surah: surah)
+            .appendingPathComponent(String(format: "%03d%03d", surah, ayah) + ".mp3")
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
+    /// Precached Korean clips live in Downloads/korean/<NNN>/ — the
+    /// same per-ayah layout as reciter downloads, under their own
+    /// folder so they never collide with a reciter's files.
+    private func koreanSurahDirectory(surah: Int) -> URL {
+        downloadsDirectory
+            .appendingPathComponent("korean", isDirectory: true)
+            .appendingPathComponent(String(format: "%03d", surah), isDirectory: true)
     }
 
     /// Download one whole-surah file for a chapter-audio reciter (Afasy,
@@ -1630,6 +1810,12 @@ final class DownloadStore: ObservableObject {
 
     /// Delete every download, every reciter, and clear the stored lists.
     func deleteAll() {
+        // Build 11 (C21) — cancel/clear in-flight precaches so no
+        // precache writes a file after the wipe, and bump the
+        // generation so an already-running precache stops before
+        // writing.
+        precacheInFlight.removeAll()
+        precacheGeneration += 1
         try? FileManager.default.removeItem(at: downloadsDirectory)
         for reciter in QuranReciter.allCases {
             defaults.removeObject(forKey: listKey(for: reciter))

@@ -46,8 +46,10 @@ final class QuranApiService {
     /// live 2026-12-08: the Worker lists all 6,236 files and sampled
     /// clips match the local files byte for byte (including the trimmed
     /// 015001 and the rebuilt 038057 / 080008). NOTE: the plain R2 public
-    /// URL (pub-…r2.dev/korean_ayahs/) does NOT serve these files (404) —
-    /// use this Worker URL, not the R2 URL.
+    /// URL (pub-…r2.dev/korean_ayahs/) also serves these files now
+    /// (verified live 2026-12-10: HTTP 200, byte-identical to the Worker
+    /// file) — but the Worker URL stays the primary source per the
+    /// user's decision; use this Worker URL, not the R2 URL.
     static let koreanAyahAudioBaseURL = "https://korean-ayahs.himatali.workers.dev"
     /// Waheed + Korean files on the user's own Cloudflare Worker (https).
     /// Same Aswat Al-Islam originals (Waheed Zafar Qasmi's Arabic + Zubair's
@@ -66,9 +68,13 @@ final class QuranApiService {
 
     // MARK: - Low level
 
-    private func getString(_ urlString: String) async throws -> String {
+    private func getString(_ urlString: String, timeout: TimeInterval? = nil) async throws -> String {
         guard let url = URL(string: urlString) else { throw QuranApiError.invalidURL(urlString) }
         var request = URLRequest(url: url)
+        // Build 11 (C25): a per-request timeout overrides the session's
+        // 30 s default, so a slow source fails fast instead of stalling
+        // the reader for the full timeout.
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw QuranApiError.decoding(urlString) }
@@ -79,8 +85,8 @@ final class QuranApiService {
         return text
     }
 
-    private func getJSON(_ urlString: String) async throws -> [String: Any] {
-        let text = try await getString(urlString)
+    private func getJSON(_ urlString: String, timeout: TimeInterval? = nil) async throws -> [String: Any] {
+        let text = try await getString(urlString, timeout: timeout)
         guard let data = text.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw QuranApiError.decoding(urlString)
@@ -164,22 +170,25 @@ final class QuranApiService {
     /// three fail does this throw, so the surah shows a load error
     /// rather than another language's text.
     func fetchKoreanTranslation(surahNumber: Int, edition: KoreanEdition) async throws -> [Int: String] {
-        if let map = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: edition) {
+        // Build 11 (C25): each source gets ~10 s, so a slow connection
+        // fails fast — three sources ≈ 30 s worst case, not ~90 s of
+        // silence before the reader shows a load error.
+        if let map = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: edition, timeout: 10) {
             return map
         }
         let other: KoreanEdition = edition == .rowwad ? .hamid : .rowwad
-        if let map = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: other) {
+        if let map = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: other, timeout: 10) {
             return map
         }
-        return try await fetchKoreanAlQuranCloud(surahNumber: surahNumber)
+        return try await fetchKoreanAlQuranCloud(surahNumber: surahNumber, timeout: 10)
     }
 
     /// One QuranEnc edition. Throws when the result is empty or
     /// incomplete, so the caller falls through to the next source.
-    private func fetchKoreanQuranEnc(surahNumber: Int, edition: KoreanEdition) async throws -> [Int: String] {
+    private func fetchKoreanQuranEnc(surahNumber: Int, edition: KoreanEdition, timeout: TimeInterval = 10) async throws -> [Int: String] {
         let surah = min(max(surahNumber, 1), 114)
         let url = "https://quranenc.com/api/v1/translation/sura/\(edition.apiKey)/\(surah)"
-        let json = try await getJSON(url)
+        let json = try await getJSON(url, timeout: timeout)
         // QuranEnc returns { "result": [ { "id": "8", "sura": "2", "aya": "1",
         // "translation": "..." }, ... ] }. NOTE: "id" is the GLOBAL verse
         // number across the whole Quran (surah 2 starts at id 8), NOT the
@@ -213,10 +222,10 @@ final class QuranApiService {
 
     /// Last-resort Korean text: AlQuran Cloud ko.korean edition.
     /// Same shape as the Urdu fetch below.
-    private func fetchKoreanAlQuranCloud(surahNumber: Int) async throws -> [Int: String] {
+    private func fetchKoreanAlQuranCloud(surahNumber: Int, timeout: TimeInterval = 10) async throws -> [Int: String] {
         let surah = min(max(surahNumber, 1), 114)
         let url = "https://api.alquran.cloud/v1/surah/\(surah)/ko.korean"
-        let json = try await getJSON(url)
+        let json = try await getJSON(url, timeout: timeout)
         guard let data = json["data"] as? [String: Any],
               let ayahs = data["ayahs"] as? [[String: Any]] else {
             throw QuranApiError.decoding(url)
@@ -547,6 +556,85 @@ final class QuranApiService {
         return out
     }
 
+    // MARK: - Translation text cache (build 11, C25)
+
+    /// On-disk cache for fetched translation text, one file per
+    /// surah + language + edition, under the caches directory (the
+    /// system may purge it under storage pressure; a miss just
+    /// refetches). A cached surah is served before the network fetch,
+    /// so a previously read surah opens offline and a slow connection
+    /// shows text at once instead of waiting out the network timeouts;
+    /// a successful fetch refreshes the stored file.
+    private static func translationCacheDirectory() -> URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("translation-cache", isDirectory: true)
+    }
+
+    private static func translationCacheEditionKey(language: AppLanguage, koreanEdition: KoreanEdition, englishEdition: EnglishEdition) -> String {
+        switch language {
+        case .korean: return koreanEdition.apiKey
+        case .english: return englishEdition.rawValue
+        default: return language.rawValue
+        }
+    }
+
+    private func translationCacheURL(surah: Int, language: AppLanguage, editionKey: String) -> URL? {
+        Self.translationCacheDirectory()?
+            .appendingPathComponent("\(language.rawValue)-\(editionKey)-\(String(format: "%03d", surah)).json")
+    }
+
+    private func cachedTranslation(surah: Int, language: AppLanguage, editionKey: String) -> [Int: String]? {
+        guard let url = translationCacheURL(surah: surah, language: language, editionKey: editionKey),
+              let data = try? Data(contentsOf: url),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return nil }
+        var out: [Int: String] = [:]
+        for (key, value) in obj {
+            if let ayah = Int(key) { out[ayah] = value }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    private func saveCachedTranslation(_ map: [Int: String], surah: Int, language: AppLanguage, editionKey: String) {
+        guard !map.isEmpty,
+              let url = translationCacheURL(surah: surah, language: language, editionKey: editionKey),
+              let dir = Self.translationCacheDirectory() else { return }
+        let obj = Dictionary(uniqueKeysWithValues: map.map { (String($0.key), $0.value) })
+        guard let data = try? JSONSerialization.data(withJSONObject: obj) else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: url, options: [.atomic])
+    }
+
+    /// Network-only translation fetch for one surah (no cache). Throws
+    /// on failure for EVERY language (build 11, C25): a failed
+    /// translation used to be swallowed to empty strings for non-Korean
+    /// languages, so the surah loaded Arabic-only with no error shown.
+    /// The reader already shows its error screen + Retry when
+    /// fetchSurah throws (ReaderScreen.load(), first load).
+    private func fetchTranslationFromNetwork(
+        surahNumber: Int,
+        edition: KoreanEdition,
+        language: AppLanguage,
+        englishEdition: EnglishEdition
+    ) async throws -> [Int: String] {
+        let surah = min(max(surahNumber, 1), 114)
+        switch language {
+        case .korean:
+            // Korean failure fails the load (as before): a surah must never
+            // silently show another language's text in place of Korean.
+            return try await fetchKoreanTranslation(surahNumber: surah, edition: edition)
+        case .urdu:
+            return try await fetchUrduJalandhry(surahNumber: surah)
+        case .english:
+            return try await fetchEnglishTranslation(surahNumber: surah, edition: englishEdition)
+        case .hindi:
+            return try await fetchHindiTranslation(surahNumber: surah)
+        case .spanish:
+            return try await fetchSpanishTranslation(surahNumber: surah)
+        case .bengali:
+            return try await fetchBengaliTranslation(surahNumber: surah)
+        }
+    }
+
     // MARK: - Full surah (selected language only, merged)
 
     /// Fetches Arabic + ONLY the selected language's translation and merges
@@ -558,6 +646,9 @@ final class QuranApiService {
     /// `settings.englishEdition`. Footnote markers are attached only for
     /// English + Saheeh International (the one edition with footnotes);
     /// the marker fetch is best-effort and never fails the surah load.
+    /// Translation text is cached on disk per surah + language + edition
+    /// (build 11, C25): a cached surah serves at once and refreshes in
+    /// the background; a cache miss fetches from the network and saves.
     func fetchSurah(
         surahNumber: Int,
         edition: KoreanEdition,
@@ -567,22 +658,21 @@ final class QuranApiService {
         let surah = min(max(surahNumber, 1), 114)
         async let arabic = fetchUthmaniArabic(surahNumber: surah)
         let arabicMap = try await arabic
-        var translationMap: [Int: String] = [:]
-        switch language {
-        case .korean:
-            // Korean failure fails the load (as before): a surah must never
-            // silently show another language's text in place of Korean.
-            translationMap = try await fetchKoreanTranslation(surahNumber: surah, edition: edition)
-        case .urdu:
-            translationMap = (try? await fetchUrduJalandhry(surahNumber: surah)) ?? [:]
-        case .english:
-            translationMap = (try? await fetchEnglishTranslation(surahNumber: surah, edition: englishEdition)) ?? [:]
-        case .hindi:
-            translationMap = (try? await fetchHindiTranslation(surahNumber: surah)) ?? [:]
-        case .spanish:
-            translationMap = (try? await fetchSpanishTranslation(surahNumber: surah)) ?? [:]
-        case .bengali:
-            translationMap = (try? await fetchBengaliTranslation(surahNumber: surah)) ?? [:]
+        let editionKey = Self.translationCacheEditionKey(language: language, koreanEdition: edition, englishEdition: englishEdition)
+        let translationMap: [Int: String]
+        if let cached = cachedTranslation(surah: surah, language: language, editionKey: editionKey) {
+            // Serve the cached text at once; refresh it in the
+            // background for the next open (a failed refresh leaves
+            // the stored file untouched).
+            translationMap = cached
+            Task {
+                if let fresh = try? await QuranApiService.shared.fetchTranslationFromNetwork(surahNumber: surah, edition: edition, language: language, englishEdition: englishEdition) {
+                    QuranApiService.shared.saveCachedTranslation(fresh, surah: surah, language: language, editionKey: editionKey)
+                }
+            }
+        } else {
+            translationMap = try await fetchTranslationFromNetwork(surahNumber: surah, edition: edition, language: language, englishEdition: englishEdition)
+            saveCachedTranslation(translationMap, surah: surah, language: language, editionKey: editionKey)
         }
         // Footnotes (build 8): only Quran.com's Saheeh International
         // carries numbered footnotes. One extra call per surah load;
@@ -699,6 +789,10 @@ final class QuranApiService {
         case .device: return nil
         case .koreanQuranEnc:
             return buildQuranEncVerseAudioURL(editionKey: editionKey, surahNumber: surahNumber, ayahNumber: ayahNumber)
+        case .koreanRecorded:
+            // Build 11 (B2): recorded Korean translation audio from the
+            // Cloudflare Worker — the same clips as the recitation mode.
+            return buildKoreanAyahAudioURL(surahNumber: surahNumber, ayahNumber: ayahNumber)
         default:
             guard let folder = voice.everyAyahFolder else { return nil }
             return URL(string: "https://everyayah.com/data/\(folder)/\(String(format: "%03d%03d", surahNumber, ayahNumber)).mp3")

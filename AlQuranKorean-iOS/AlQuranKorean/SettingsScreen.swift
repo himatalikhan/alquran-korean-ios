@@ -172,7 +172,10 @@ struct SettingsScreen: View {
                     // Build 8 — daily reminder test: fires the same reminder notification
                     // immediately. Time (dailyReminderHour/Minute) and portion always have
                     // values (defaults 7:00 / half juz), so the toggle is the gating condition.
-                    Button("Send test notification") {
+                    // Build 11 (C7) — localised in all six languages
+                    // (was hardcoded English); drafted inline like the
+                    // other SettingsScreen labels.
+                    Button(sendTestNotificationLabel) {
                         Task { await ReminderScheduler.shared.sendTestNotification(settings: settings) }
                     }
                     .disabled(!settings.dailyReminderEnabled)
@@ -203,7 +206,9 @@ struct SettingsScreen: View {
                     creditRow(settings.language.creditTafsir, "Ibn Kathir (Urdu, English) · Fathul Majid (Bengali) via Quran.com · Mokhtasar (Hindi, Spanish, Bengali) via spa5k")
                     creditRow(settings.language.creditWordByWord, "Word meanings and transliteration · Quran.com API")
                     creditRow(settings.language.creditTajweedGuide, "Guide checked against Suffah Quran, surahquran.com and equranschool.com")
-                    creditRow(settings.language.creditArabicRecitation, "Abu Bakr Al-Shatri · Abdul Basit · Mishari Al-Afasy · Saud Al-Shuraim — EveryAyah / Quran.com · Noreen Muhammad Siddiq — R2")
+                    // Build 11 (C8) — all 12 reciters credited, including
+                    // the seven added in build 10.
+                    creditRow(settings.language.creditArabicRecitation, "Abu Bakr Al-Shatri · Abdul Basit (Murattal) · Abdul Basit (Mujawwad) · Mishari Al-Afasy · Saud Al-Shuraim · Noreen Muhammad Siddiq · Mahmoud Khalil Al-Husary · Abdul Rahman Al-Sudais · Maher Al-Muaiqly · Saad Al-Ghamdi · Hani Ar-Rifai · Yasser Al-Dosari — EveryAyah / Quran.com · Noreen Muhammad Siddiq — R2")
                     creditRow(settings.language.creditTranslationAudio, "Shamshad Ali Khan (Urdu) · Ibrahim Walk (English) · EveryAyah")
                     creditRow(settings.language.creditKoreanRecitation, "Qari Waheed Zafar Qasmi + Korean · Aswat Al-Islam")
                     creditRow(settings.language.creditFullSurah, "Sheikh Saud Al-Shuraim + Korean · Cloudflare R2 stream")
@@ -215,7 +220,7 @@ struct SettingsScreen: View {
                     HStack {
                         Text(settings.language.versionLabel)
                         Spacer()
-                        Text("1.0 (10)")
+                        Text("1.0 (11)")
                             .foregroundStyle(.secondary)
                     }
                     Text(settings.language.aboutText)
@@ -231,6 +236,19 @@ struct SettingsScreen: View {
     /// wording (EN/HI/ES/BN); KO/UR follow the app's existing vocabulary
     /// (the table never drafted them). The section title, clear-all and
     /// empty state have no table row at all and are drafted here.
+    /// Build 11 (C7) — "Send test notification" in all six languages,
+    /// drafted inline like the other SettingsScreen labels.
+    private var sendTestNotificationLabel: String {
+        switch settings.language {
+        case .korean: return "테스트 알림 보내기"
+        case .urdu: return "ٹیسٹ نوٹیفکیشن بھیجیں"
+        case .english: return "Send test notification"
+        case .hindi: return "टेस्ट नोटिफिकेशन भेजें"
+        case .spanish: return "Enviar notificación de prueba"
+        case .bengali: return "পরীক্ষামূলক বিজ্ঞপ্তি পাঠান"
+        }
+    }
+
     private var downloadsSectionTitle: String {
         switch settings.language {
         case .korean: return "다운로드"

@@ -95,7 +95,16 @@ struct ReaderScreen: View {
                                 AyahCard(
                                     ayah: ayah,
                                     surah: surah,
-                                    transliteration: ayah.transliteration(for: settings.language, romanTransliteration: transliteration[ayah.ayahNumber] ?? ""),
+                                    // Build 11 (C3) — only compute the
+                                    // transliteration when the toggle is
+                                    // on: generating Hangul/Devanagari/
+                                    // Bengali/Spanish for every ayah on
+                                    // every render was wasted work (and
+                                    // any generator bug could crash the
+                                    // reader for users who never enabled
+                                    // it). Display was already gated;
+                                    // now the computation is too.
+                                    transliteration: settings.showTransliteration ? ayah.transliteration(for: settings.language, romanTransliteration: transliteration[ayah.ayahNumber] ?? "") : "",
                                     isHighlighted: highlightedAyah == ayah.ayahNumber || audio.currentAyah == ayah.ayahNumber,
                                     isBookmarked: bookmarks.isBookmarked(surah: surah.number, ayah: ayah.ayahNumber),
                                     onBookmark: { bookmarks.toggle(surah: surah.number, ayah: ayah.ayahNumber, arabicText: ayah.arabicUthmani) },
@@ -140,6 +149,11 @@ struct ReaderScreen: View {
                 }
             }
         }
+        // Build 11 (B19) — paint the whole reader with the theme
+        // palette: Sepia Sandstone really is sepia (#F3E9D2) and
+        // Emerald Black really is black, instead of the stock iOS
+        // background the reader used to show in every theme.
+        .background(settings.themeMode.backgroundColor)
         // Build 7 — the player bar used to sit inside the VStack, so every
         // show/auto-hide flipped the VStack's child count and SwiftUI
         // rebuilt the ScrollView back at ayah 1. safeAreaInset keeps the
@@ -152,10 +166,20 @@ struct ReaderScreen: View {
         .navigationTitle(surah.localizedTitle(language: settings.language))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(isFullScreen ? .hidden : .visible, for: .navigationBar)
-        // Build 5 fix 5: the tab bar stays visible even in fullscreen.
-        // Hiding it from this pushed view knocked the reader back to
-        // its loading screen on the testers' iPhones (the tap-to-
-        // fullscreen bug); the nav-bar hide is the safe, standard one.
+        // Build 11 (B20) — fullscreen hides the tab bar too: the
+        // build-8 decision is "Quran + translation ONLY — nothing
+        // else on screen". Build 5 fix 5 kept it because hiding it
+        // knocked the reader back to its loading state — but that
+        // reload came from load() blanking on every re-run, and fix 5
+        // item (3) already stopped that (load() only blanks on the
+        // FIRST load; a re-fetch keeps the ayahs on screen). The only
+        // load() triggers are .task(id: settings.language) and
+        // .task(id: settings.englishEdition) below: neither changes
+        // when isFullScreen flips, so hiding the tab bar cannot
+        // re-run load(), and the ScrollView keeps its identity (the
+        // player bar lives in .safeAreaInset, per the build-7 fix),
+        // so the scroll position is untouched.
+        .toolbar(isFullScreen ? .hidden : .visible, for: .tabBar)
         .toolbar {
             // Build 10 fix — iOS 26 overflow: with five trailing items
             // the system hid the ••• (and Download) inside its own
@@ -186,17 +210,12 @@ struct ReaderScreen: View {
                     Image(systemName: "textformat.size")
                 }
             }
-            // When the player bar is hidden (by the Settings toggle or by
-            // the 4 s auto-hide), this brings it back — so the reader is
-            // never stuck without playback controls.
-            if settings.hidePlayerBar || barAutoHidden {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { settings.hidePlayerBar = false; showPlayerBar() } label: {
-                        Image(systemName: "music.note")
-                    }
-                    .accessibilityLabel(settings.language.showPlayerLabel)
-                }
-            }
+            // Build 11 (B18) — no fifth toolbar item: the old
+            // conditional music.note button reappeared whenever the bar
+            // auto-hid (the normal reading state) and recreated the
+            // iOS 26 overflow that hides •••. The toolbar stays at
+            // four items, ••• first, in every state. The reveal path
+            // now lives in the ••• menu ("Show player" row).
         }
         .alert(downloadLabel, isPresented: $showDownloadError) {
             Button(settings.language.doneLabel) {}
@@ -321,7 +340,9 @@ struct ReaderScreen: View {
         // Build 7 — BarRevealTap removed: its high-priority gesture
         // swallowed the FIRST tap after the bar auto-hid, so tapping an
         // ayah's play button only revealed the bar instead of playing.
-        // The music.note toolbar button brings the bar back instead.
+        // Build 11 (B18) — the "Show player" row in the ••• menu
+        // brings the bar back instead (the music.note toolbar button
+        // is gone: it grew the toolbar to 5 items).
     }
 
     /// The player bar, honouring the Settings toggle, full-screen mode,
@@ -371,6 +392,16 @@ struct ReaderScreen: View {
                 Button { Task { await downloadCurrentSurah() } } label: {
                     Label(downloadThisSurahLabel, systemImage: "arrow.down.circle")
                 }
+            }
+        }
+        // Build 11 (B18) — the reveal path for a hidden player bar
+        // (Settings toggle or 4 s auto-hide): the old music.note
+        // toolbar button is gone (it grew the toolbar to 5 items),
+        // so this row in the ••• menu brings the bar back instead.
+        // The panel stays open; the bar reappears behind it.
+        if !isFullScreen && (settings.hidePlayerBar || barAutoHidden) {
+            Button { settings.hidePlayerBar = false; showPlayerBar() } label: {
+                Label(settings.language.showPlayerLabel, systemImage: "music.note")
             }
         }
         if isFullScreen {
@@ -489,7 +520,8 @@ struct ReaderScreen: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .frame(width: 300, height: min(560, proxy.size.height * 0.72))
-            .background(Color(.systemBackground))
+            // Build 11 (B19) — the menu panel is a theme surface too.
+            .background(settings.themeMode.surfaceColor)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -785,7 +817,9 @@ struct ReaderScreen: View {
                     .accessibilityLabel(settings.language.seekBackLabel)
                     Text(seekTimeText(seekDraft ?? audio.currentPosition))
                         .font(.caption2.monospacedDigit())
-                        .frame(width: 34, alignment: .trailing)
+                        // Build 11 (C5) — flexible width, not fixed 34 pt:
+                        // "121:04" (Afasy Surah 2, 2:01:04) overflowed.
+                        .frame(minWidth: 34, alignment: .trailing)
                     Slider(
                         value: Binding(
                             get: { seekDraft ?? audio.currentPosition },
@@ -803,7 +837,8 @@ struct ReaderScreen: View {
                     }
                     Text(seekTimeText(audio.currentDuration))
                         .font(.caption2.monospacedDigit())
-                        .frame(width: 34, alignment: .leading)
+                        // Build 11 (C5) — flexible width (see above).
+                        .frame(minWidth: 34, alignment: .leading)
                     Button { audio.seek(by: 10); restartBarTimer() } label: {
                         Image(systemName: "goforward.10")
                     }
@@ -846,13 +881,13 @@ struct ReaderScreen: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                     if audio.currentAyah != nil {
-                        Text(settings.recitationMode.reciterLabel)
+                        Text(settings.recitationMode.reciterLabel(for: settings.quranReciter))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     } else {
-                        Text(settings.recitationMode.reciterLabel)
+                        Text(settings.recitationMode.reciterLabel(for: settings.quranReciter))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -912,7 +947,9 @@ struct ReaderScreen: View {
                     .padding(.bottom, 4)
             }
         }
-        .background(.bar)
+        // Build 11 (B19) — the bar is a theme surface, not the stock
+        // .bar material, so it matches the reader in every theme.
+        .background(settings.themeMode.surfaceColor)
     }
 
     /// One translation-audio button in the player bar, for the ayah that
@@ -1200,7 +1237,19 @@ struct AyahCard: View {
         // Build 8 — no card styling: the playing ayah is shown ONLY by a
         // slight background shade, never a gold outline/border, and a
         // non-playing ayah has no background at all.
-        .background(isHighlighted ? Color.emerald.opacity(0.12) : Color.clear)
+        // Build 11 (B19) — the shade is theme-aware so it stays visible
+        // on every theme: emerald on light/system, stronger emerald on
+        // the near-black themes, bronze on Sepia Sandstone.
+        .background(isHighlighted ? highlightBackground : Color.clear)
+    }
+
+    /// Build 11 (B19) — playing-ayah shade per theme (see above).
+    private var highlightBackground: Color {
+        switch settings.themeMode {
+        case .sepiaSandstone: return settings.themeMode.accentColor.opacity(0.18)
+        case .dark, .emeraldBlack: return Color.emerald.opacity(0.22)
+        case .system, .light: return Color.emerald.opacity(0.12)
+        }
     }
 
     /// Arabic (Uthmani) in Amiri (bundled in build 6, registered in
@@ -1217,6 +1266,7 @@ struct AyahCard: View {
             }
         }
         .font(.custom("Amiri", size: settings.arabicFontSize))
+        .foregroundStyle(settings.themeMode.textColor)
         .multilineTextAlignment(.trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
         // NOTE: do NOT use .rightToLeft here — same reason as TajweedText:
@@ -1261,7 +1311,9 @@ struct AyahCard: View {
                 .font(.system(size: translationFontSize))
                 .multilineTextAlignment(translationAlignment)
                 .frame(maxWidth: .infinity, alignment: translationFrameAlignment)
-                .foregroundStyle(.primary)
+                // Build 11 (B19) — translation in the theme text colour
+                // (white on the dark themes, espresso on Sepia).
+                .foregroundStyle(settings.themeMode.textColor)
             }
             if settings.showTransliteration, !transliteration.isEmpty {
                 Text(transliteration)
@@ -1320,18 +1372,25 @@ struct AyahCard: View {
         CGFloat(settings.arabicFontSize) * 0.72
     }
 
+    /// Build 11 (C4) — rendered medallions are cached by number +
+    /// size + digit style, instead of redrawing with
+    /// UIGraphicsImageRenderer on every AyahCard render.
+    private static let medallionCache = NSCache<NSString, UIImage>()
+
     /// Build 8 — the ayah-number medallion: small and delicate, plain
     /// lighter-gold ring, dark-green centre, small white numeral —
     /// Eastern Arabic in Urdu, Western in the other languages —
     /// no extra decoration. Drawn as a UIImage so it can sit
     /// INLINE in the Arabic Text (see medallionText).
     private func ayahMedallionImage(number: Int, diameter: CGFloat, easternArabic: Bool) -> UIImage {
+        let key = "\(number)-\(String(format: "%.1f", diameter))-\(easternArabic)" as NSString
+        if let cached = Self.medallionCache.object(forKey: key) { return cached }
         let size = CGSize(width: diameter, height: diameter)
         let format = UIGraphicsImageRendererFormat()
         format.scale = UIScreen.main.scale
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        return renderer.image { context in
+        let image = renderer.image { context in
             let cg = context.cgContext
             // Dark-green centre.
             cg.setFillColor(UIColor(Color.emeraldDeep).cgColor)
@@ -1352,6 +1411,8 @@ struct AyahCard: View {
                 withAttributes: attributes
             )
         }
+        Self.medallionCache.setObject(image, forKey: key)
+        return image
     }
 
     /// Western digits → Eastern Arabic numerals (١٢٣), used for the
@@ -1407,8 +1468,15 @@ struct ReaderSettingsSheet: View {
                     if settings.language == .korean {
                         fontSlider(settings.language.koreanFontLabel, value: $settings.koreanFontSize, range: 13...22)
                     }
-                    fontSlider(settings.language.urduFontLabel, value: $settings.urduFontSize, range: 14...26)
-                    fontSlider(settings.language.englishFontLabel, value: $settings.englishFontSize, range: 13...22)
+                    // Build 11 (C9) — Urdu/English sliders only in their
+                    // own interfaces, like the Korean/Hindi/Spanish/
+                    // Bengali ones already are.
+                    if settings.language == .urdu {
+                        fontSlider(settings.language.urduFontLabel, value: $settings.urduFontSize, range: 14...26)
+                    }
+                    if settings.language == .english {
+                        fontSlider(settings.language.englishFontLabel, value: $settings.englishFontSize, range: 13...22)
+                    }
                     if settings.language == .hindi {
                         fontSlider(AppLanguage.hindi.nativeLabel, value: $settings.hindiFontSize, range: 13...22)
                     }

@@ -33,14 +33,30 @@ struct MushafView: View {
     }
 
     /// The whole surah as one continuous Arabic string, with ayah markers.
+    /// Build 11 (C6) — markers follow the same Eastern-Arabic rule as
+    /// the ReaderScreen medallion: Eastern Arabic numerals (١٢٣) in the
+    /// Urdu interface, Western (123) elsewhere.
     private var continuousText: NSAttributedString {
         let result = NSMutableAttributedString()
         for ayah in ayahs {
             if result.length > 0 { result.append(NSAttributedString(string: " ")) }
             result.append(NSAttributedString(string: ayah.arabicUthmani))
-            result.append(NSAttributedString(string: " ﴿\(ayah.ayahNumber)﴾"))
+            result.append(NSAttributedString(string: ayahMarker(ayah.ayahNumber)))
         }
         return result
+    }
+
+    /// One ayah marker, e.g. " ﴿٢﴾" in Urdu, " ﴿2﴾" elsewhere.
+    private func ayahMarker(_ number: Int) -> String {
+        " ﴿\(markerDigits(number))﴾"
+    }
+
+    /// Western digits → Eastern Arabic numerals (١٢٣), Urdu only —
+    /// same rule as the ReaderScreen medallion.
+    private func markerDigits(_ number: Int) -> String {
+        guard settings.language == .urdu else { return String(number) }
+        let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]
+        return String(number).map { digits[$0.wholeNumberValue ?? 0] }.joined()
     }
 
     /// Char offset where each ayah starts in the continuous string.
@@ -54,7 +70,7 @@ struct MushafView: View {
         for ayah in ayahs {
             if offset > 0 { offset += 1 } // the joining space
             map[ayah.ayahNumber] = offset
-            offset += ayah.arabicUthmani.utf16.count + " \u{FD3F}\(ayah.ayahNumber)\u{FD3E}".utf16.count
+            offset += ayah.arabicUthmani.utf16.count + ayahMarker(ayah.ayahNumber).utf16.count
         }
         return map
     }
@@ -107,6 +123,8 @@ struct MushafView: View {
                 }
             }
             Text(pageAttributedText(page))
+                // Build 11 (B19) — mushaf page in the theme text colour.
+                .foregroundStyle(settings.themeMode.textColor)
                 .environment(\.layoutDirection, .rightToLeft)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 // Build 8 — a tap never toggles fullscreen: the floating

@@ -248,25 +248,45 @@ struct HomeScreen: View {
         siriAutoplay = autoplay
         siriModeOverride = mode
         siriReciterOverride = reciter
-        selectedSurah = surah
+        // Build 11 (C2): stamp when a Siri autoplay actually starts
+        // playback, so CurrentPlaybackIntent can tell a live position
+        // from one left over days ago.
+        if autoplay {
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "last_played_at")
+        }
+        // Build 11 (B27): navigationDestination(item:) does not re-fire
+        // for an unchanged selectedSurah, so a same-surah request
+        // ("Play Surah 2 ayah 50" while already reading Surah 2) was a
+        // silent no-op. Clear it first and set it on the next runloop
+        // turn, so the destination is presented again with the new ayah.
+        if selectedSurah == surah {
+            selectedSurah = nil
+            DispatchQueue.main.async { self.selectedSurah = surah }
+        } else {
+            selectedSurah = surah
+        }
     }
 
     /// Build 8 — consumes every pending Siri request, once each (every
     /// key is removed after use). Called from .onAppear and whenever the
     /// scene becomes active, so it also runs when the app was already
-    /// open on HomeScreen when Siri ran. One-shot actions are handled
-    /// first; a surah request opens (and autoplays) the reader.
+    /// open on HomeScreen when Siri ran. Build 11 (C4): a queued surah
+    /// request is handled first; one-shot actions follow.
     private func consumeSiriRequests() {
         let defaults = UserDefaults.standard
+        // Build 11 (C4): a queued surah request is the most specific
+        // command, so honour it FIRST. Resume / repeat used to return
+        // early here, leaving the surah keys pending to fire stale on
+        // the next foreground; now the surah request opens (and is
+        // consumed), resume / repeat are skipped as redundant, and the
+        // in-place actions (sleep, font, bookmark, stop, ...) still run.
+        let hasSurahRequest = defaults.object(forKey: "siri_requested_surah") != nil
+        if hasSurahRequest { openSiriRequestedSurahIfAny() }
         if let action = defaults.string(forKey: "siri_action") {
             defaults.removeObject(forKey: "siri_action")
+            if hasSurahRequest && (action == "resume" || action == "repeat_last_ayah") { return }
             handleSiriAction(action)
-            // resume / repeat open the reader themselves; the in-place
-            // actions (sleep, font, bookmark) fall through so a surah
-            // request queued behind them is still honoured.
-            if action == "resume" || action == "repeat_last_ayah" { return }
         }
-        openSiriRequestedSurahIfAny()
     }
 
     /// Build 8 — the one-shot Siri actions (ResumeLastPositionIntent,
