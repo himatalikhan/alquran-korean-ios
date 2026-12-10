@@ -699,6 +699,11 @@ struct ReaderScreen: View {
                 throw QuranApiError.decoding("no ayahs returned for surah \(surah.number)")
             }
             ayahs = fetched
+            // Build 12 — the voice reads from the audio service's own copy
+            // of the surah, so a reload (edition/language change) must
+            // refresh it too, or the voice keeps reading the old edition
+            // while this screen shows the new one.
+            audio.updateAyahs(fetched)
             await loadTransliterationIfNeeded(generation: generation)
             await loadWordByWordIfNeeded(generation: generation)
             guard generation == loadGeneration, !Task.isCancelled else { return }

@@ -222,6 +222,27 @@ final class AudioService: ObservableObject {
 
     // MARK: - Verse-sync playback (per-ayah audio)
 
+    /// Build 12 — keep the spoken text in step with the reader. The reader
+    /// reloads its ayahs when the Korean edition changes (C3), but the
+    /// audio service kept the list it was handed when playback started, so
+    /// the voice kept reading the old edition while the screen showed the
+    /// new one. The reader calls this after every reload; the list is
+    /// replaced only for the surah that is actually loaded/playing, and
+    /// the stopped session's snapshot is refreshed the same way, so a
+    /// resume after an edition switch also reads the new edition. The
+    /// ayah already being spoken finishes in the old text; the next ayah
+    /// uses the new list.
+    func updateAyahs(_ newAyahs: [AyahItem]) {
+        guard let first = newAyahs.first else { return }
+        if first.surahNumber == currentSurah {
+            ayahs = newAyahs
+        }
+        if var session = lastSession, session.surah == first.surahNumber {
+            session.ayahs = newAyahs
+            lastSession = session
+        }
+    }
+
     func playVerseSync(surah: Int, ayahs: [AyahItem], startAyah: Int, mode: RecitationMode) async {
         stop()
         stampPlaybackStart(surah: surah, ayah: startAyah)
@@ -743,10 +764,13 @@ final class AudioService: ObservableObject {
         }
         utterance.voice = voice
         // Build 8 — TTS tuning (one place, covers all TTS languages):
-        // low/heavy pitch, slow and gentle, full volume. Volume 1.0 is
-        // already the iOS maximum — it cannot be forced above the ayah
-        // recitation, only matched; a real iPhone must judge the balance.
-        utterance.pitchMultiplier = 0.85
+        // full volume. Build 12 — moderate pitch (1.0, the natural pitch)
+        // instead of the old low/heavy 0.85, so the voice sounds young,
+        // not deep. iOS offers no age setting for a voice, so pitch is
+        // what makes it sound younger. Volume 1.0 is already the iOS
+        // maximum — it cannot be forced above the ayah recitation, only
+        // matched; a real iPhone must judge the balance.
+        utterance.pitchMultiplier = 1.0
         utterance.volume = 1.0
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(max(0.5, min(2.0, playbackSpeed))) * 0.85
         // Safety timeout: if the device voice never finishes (audio route
