@@ -129,11 +129,12 @@ struct LanguagePromptView: View {
 
 // MARK: - Siri shortcut (build 5; extended build 8)
 
-/// "Play Surah Al-Baqarah" (Table D, D15): the shortcut phrases carry a
-/// \(.$surah) slot, so Siri fills the surah parameter from speech; the
-/// intent stores the resolved surah number and opens the app
-/// (openAppWhenRun), and HomeScreen consumes the stored number once
-/// and opens that surah. No entitlement is needed for AppIntents.
+/// "Play Surah Al-Baqarah" (Table D, D15): the phrases carry no surah
+/// slot — Xcode 27.2 rejects the key path for the optional surah
+/// parameter, so Siri prompts for it when needed; the intent stores
+/// the resolved surah number and opens the app (openAppWhenRun), and
+/// HomeScreen consumes the stored number once and opens that surah.
+/// No entitlement is needed for AppIntents.
 ///
 /// Build 8: the intent now also carries an optional ayah, an optional
 /// reciter and an optional recitation mode, and asks HomeScreen to
@@ -160,11 +161,12 @@ struct PlaySurahIntent: AppIntent {
     // does not take a wrappedValue, so `= "Al-Baqarah"` fails with
     // "extra argument 'wrappedValue' in call" — and that broken wrapper
     // is what made every `.$surah` key path fail in the earlier runs.
-    // Build 11: surah is OPTIONAL (still no default) — the phrases
-    // carry a \(.$surah) slot, so Siri fills it from speech when a
-    // surah is named; when none is spoken ("Play the Quran", or a bare
-    // "Play Ayah 5" that fills only the ayah slot) perform() uses the
-    // last-read position instead of prompting.
+    // Build 11: surah is OPTIONAL (still no default) — no \(.$surah)
+    // slot in the phrases: Xcode 27.2 rejects the key path for an
+    // optional parameter, so Siri prompts via requestValueDialog when
+    // a surah is needed; when none is spoken ("Play the Quran", or a
+    // bare "Play Ayah 5") perform() uses the last-read position
+    // instead of prompting.
     @Parameter(title: "Surah", description: "Surah name or number, for example Al-Baqarah or 2", requestValueDialog: "Which surah should I play?")
     var surah: String?
 
@@ -921,7 +923,7 @@ struct ChangeLanguageIntent: AppIntent {
     }
     /// Build 11 (C5): the success dialog in the current interface
     /// language, with the new language's own native name.
-    private static func languageChangedDialog(for lang: AppLanguage) -> String {
+    private static func languageChangedDialog(for lang: AppLanguage) -> IntentDialog {
         let name = lang.nativeLabel
         switch siriInterfaceLanguage() {
         case .korean: return "언어가 \(name)로 변경되었습니다."
@@ -984,7 +986,7 @@ struct ChangeReciterIntent: AppIntent {
     }
     /// Build 11 (C5): the success dialog in the current interface
     /// language, with the reciter's title.
-    private static func reciterChangedDialog(for reciter: QuranReciter) -> String {
+    private static func reciterChangedDialog(for reciter: QuranReciter) -> IntentDialog {
         let name = reciter.title
         switch siriInterfaceLanguage() {
         case .korean: return "낭송자가 \(name)로 변경되었습니다."
@@ -1182,19 +1184,11 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "Play Next Surah in \(.applicationName)",
                 "Play Previous Surah in \(.applicationName)",
                 "Play Surah Again in \(.applicationName)",
-                // Build 11 (B21): one \(.$parameter) slot per phrase, so
-                // Siri fills the value from speech instead of prompting.
-                // Surah is optional now, so the ayah-only phrase below
-                // plays that ayah of the last-read surah (B25).
-                "Play Surah \(.$surah) in \(.applicationName)",
-                "Play Chapter \(.$surah) in \(.applicationName)",
-                "Go to Surah \(.$surah) in \(.applicationName)",
-                "Recite Surah \(.$surah) in \(.applicationName)",
-                "Play Ayah \(.$ayah) in \(.applicationName)",
-                "Play Surah with \(.$reciter) in \(.applicationName)",
-                "Play Surah \(.$mode) in \(.applicationName)",
-                "\(.applicationName)에서 수라 \(.$surah) 재생해 줘",
-                "\(.applicationName) میں سورہ \(.$surah) چلائیں"
+                // Build 11 fix: the .$parameter slots were removed —
+                // Xcode 27.2 rejects them for PlaySurahIntent because all
+                // four parameters are optional (same key-path wall as the
+                // parameterSummary note above). Slots that compile ($juzz,
+                // $language, $reciter) are kept on the other shortcuts.
             ],
             shortTitle: "Play Surah",
             systemImageName: "play.circle.fill"
