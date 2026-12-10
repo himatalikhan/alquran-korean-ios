@@ -18,7 +18,7 @@ enum RevelationType: String, Codable, CaseIterable {
         case .urdu: return self == .makkah ? "مکی" : "مدنی"
         case .english: return self == .makkah ? "Makkan" : "Madinan"
         case .hindi: return self == .makkah ? "मक्की" : "मदनी"
-        case .spanish: return self == .makkah ? "Makkan" : "Madinan"
+        case .spanish: return self == .makkah ? "de La Meca" : "de Medina"
         case .bengali: return self == .makkah ? "মক্কী" : "মাদানী"
         }
     }
@@ -53,13 +53,13 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
         switch self { case .korean: return "전체 114"; case .urdu: return "تمام 114"; case .english: return "All 114"; case .hindi: return "सभी 114"; case .spanish: return "Las 114"; case .bengali: return "সব 114" }
     }
     var makkanLabel: String {
-        switch self { case .korean: return "메카"; case .urdu: return "مکی"; case .english: return "Makkan"; case .hindi: return "मक्की"; case .spanish: return "Makkan"; case .bengali: return "মক্কী" }
+        switch self { case .korean: return "메카"; case .urdu: return "مکی"; case .english: return "Makkan"; case .hindi: return "मक्की"; case .spanish: return "de La Meca"; case .bengali: return "মক্কী" }
     }
     var madinanLabel: String {
-        switch self { case .korean: return "메디나"; case .urdu: return "مدنی"; case .english: return "Madinan"; case .hindi: return "मदनी"; case .spanish: return "Madinan"; case .bengali: return "মাদানী" }
+        switch self { case .korean: return "메디나"; case .urdu: return "مدنی"; case .english: return "Madinan"; case .hindi: return "मदनी"; case .spanish: return "de Medina"; case .bengali: return "মাদানী" }
     }
     var surahsTab: String {
-        switch self { case .korean: return "수라"; case .urdu: return "سورتیں"; case .english: return "Surahs"; case .hindi: return "सूरहें"; case .spanish: return "Surahs"; case .bengali: return "সূরা" }
+        switch self { case .korean: return "수라"; case .urdu: return "سورتیں"; case .english: return "Surahs"; case .hindi: return "सूरहें"; case .spanish: return "Suras"; case .bengali: return "সূরা" }
     }
     var bookmarksTab: String {
         switch self { case .korean: return "책갈피"; case .urdu: return "نشانیاں"; case .english: return "Bookmarks"; case .hindi: return "बुकमार्क"; case .spanish: return "Favoritos"; case .bengali: return "বুকমার্ক" }
@@ -217,8 +217,8 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     }
     var aboutText: String {
         switch self {
-        case .korean: return "알-쿠란 코리안 — 아랍어 우스마니 본문과 한국어, 우르두어, 영어 번역, 동기화된 낭송. 안드로이드 앱에서 가져옴 (패키지 com.zubairahmed.quranrecitation.korea, v8.0)."
-        case .urdu: return "القرآن کورین — عربی عثمانی متن، کورین، اردو اور انگریزی تراجم، اور ہم آہنگ تلاوت۔ اینڈرائیڈ ایپ سے منتقل شدہ (پیکیج com.zubairahmed.quranrecitation.korea، v8.0)۔"
+        case .korean: return "알-쿠란 코리안 — 아랍어 우스마니 본문과 한국어, 우르두어, 영어, 힌디어, 스페인어, 벵골어 번역, 동기화된 낭송. 안드로이드 앱에서 가져옴 (패키지 com.zubairahmed.quranrecitation.korea, v8.0)."
+        case .urdu: return "القرآن کورین — عربی عثمانی متن، کورین، اردو، انگریزی، ہندی، ہسپانوی اور بنگالی تراجم، اور ہم آہنگ تلاوت۔ اینڈرائیڈ ایپ سے منتقل شدہ (پیکیج com.zubairahmed.quranrecitation.korea، v8.0)۔"
         case .english: return "Al Quran — Arabic Uthmani text with Korean, Urdu, English, Hindi, Spanish and Bengali translations, and synced recitation. Ported from the Android app (package com.zubairahmed.quranrecitation.korea, v8.0)."
         case .hindi: return "अल-क़ुरआन कोरियन — अरबी उस्मानी पाठ, कोरियाई, उर्दू, अंग्रेज़ी, हिंदी, स्पेनिश और बंगाली अनुवाद, और समकालिक तिलावत। एंड्रॉइड ऐप से लाया गया (पैकेज com.zubairahmed.quranrecitation.korea, v8.0)।"
         case .spanish: return "Al Quran — texto árabe uthmani con traducciones al coreano, urdu, inglés, hindi, español y bengalí, y recitación sincronizada. Portado de la app de Android (paquete com.zubairahmed.quranrecitation.korea, v8.0)."
@@ -297,7 +297,7 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
         switch self { case .korean: return "아직 책갈피가 없습니다"; case .urdu: return "ابھی کوئی نشانی نہیں ہے"; case .english: return "No bookmarks yet"; case .hindi: return "अभी कोई बुकमार्क नहीं है"; case .spanish: return "No tienes favoritos aún"; case .bengali: return "এখনও কোনো বুকমার্ক নেই" }
     }
     var bookmarksHint: String {
-        switch self { case .korean: return "절 옆의 책갈피 아이콘을 눌러 여기에 저장하세요."; case .urdu: return "کسی آیت کے پاس نشانی کے نشان کو دبائیں تاکہ یہ یہاں محفوظ ہو۔"; case .english: return "Tap the bookmark icon beside a Verse to save it here."; case .hindi: return "किसी आयत के पास बुकमार्क आइकन दबाएँ ताकि वह यहाँ सहेजा जाए।"; case .spanish: return "Toca el icono de marcador junto a un Verse para guardarlo aquí."; case .bengali: return "কোনো আয়াতের পাশে বুকমার্ক আইকনে ট্যাপ করুন, এটি এখানে সংরক্ষিত হবে।" }
+        switch self { case .korean: return "절 옆의 책갈피 아이콘을 눌러 여기에 저장하세요."; case .urdu: return "کسی آیت کے پاس نشانی کے نشان کو دبائیں تاکہ یہ یہاں محفوظ ہو۔"; case .english: return "Tap the bookmark icon beside a Verse to save it here."; case .hindi: return "किसी आयत के पास बुकमार्क आइकन दबाएँ ताकि वह यहाँ सहेजा जाए।"; case .spanish: return "Toca el icono de marcador junto a un Versículo para guardarlo aquí."; case .bengali: return "কোনো আয়াতের পাশে বুকমার্ক আইকনে ট্যাপ করুন, এটি এখানে সংরক্ষিত হবে।" }
     }
     var prayerQiblaTitle: String {
         switch self { case .korean: return "기도 및 키블라"; case .urdu: return "نماز اور قبلہ"; case .english: return "Prayer & Qibla"; case .hindi: return "नमाज़ और क़िबला"; case .spanish: return "Oración y Qibla"; case .bengali: return "নামাজ ও কিবলা" }
@@ -315,7 +315,7 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
         switch self { case .korean: return "다음 기도"; case .urdu: return "اگلی نماز"; case .english: return "Next prayer"; case .hindi: return "अगली नमाज़"; case .spanish: return "Próxima oración"; case .bengali: return "পরবর্তী নামাজ" }
     }
     var nextLabel: String {
-        switch self { case .korean: return "다음"; case .urdu: return "اگلی"; case .english: return "NEXT"; case .hindi: return "अगली"; case .spanish: return "Siguiente"; case .bengali: return "পরবর্তী" }
+        switch self { case .korean: return "다음"; case .urdu: return "اگلی"; case .english: return "Next"; case .hindi: return "अगली"; case .spanish: return "Siguiente"; case .bengali: return "পরবর্তী" }
     }
     var creditArabicText: String {
         switch self { case .korean: return "아랍어 우스마니 본문"; case .urdu: return "عربی عثمانی متن"; case .english: return "Arabic Uthmani text"; case .hindi: return "अरबी उस्मानी पाठ"; case .spanish: return "Texto árabe uthmani"; case .bengali: return "আরবি উসমানী পাঠ" }
@@ -401,6 +401,17 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// Default recitation mode for this interface language (build 11
+    /// fix, audit M-M4 — mirroring defaultTranslationVoice):
+    /// the paired Arabic + Korean mode for Korean, Arabic + Translation
+    /// otherwise. .bilingualVerseSync is not offered in the Korean
+    /// interface and .shatriKoreanVerseSync is not offered elsewhere,
+    /// so a stored mode outside the new language's list falls back
+    /// here instead of leaving the picker with no selection.
+    var defaultRecitationMode: RecitationMode {
+        self == .korean ? .shatriKoreanVerseSync : .bilingualVerseSync
+    }
+
     /// Recitation modes offered for this interface language. Build 11 —
     /// the Korean interface offers exactly 5, in this order: Waheed +
     /// Korean, Saud + Korean, Arabic + Korean (paired, Settings reciter),
@@ -410,7 +421,7 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     var availableRecitationModes: [RecitationMode] {
         switch self {
         case .korean: return [.aswatFullSurah, .saudAlShuraimFullSurah, .shatriKoreanVerseSync, .arabicVerseSync, .koreanVerseSync]
-        default: return RecitationMode.allCases.filter { $0 != .aswatFullSurah && $0 != .saudAlShuraimFullSurah && $0 != .shatriKoreanVerseSync && $0 != .koreanVerseSync }
+        case .urdu, .english, .hindi, .spanish, .bengali: return RecitationMode.allCases.filter { $0 != .aswatFullSurah && $0 != .saudAlShuraimFullSurah && $0 != .shatriKoreanVerseSync && $0 != .koreanVerseSync }
         }
     }
     var isRTL: Bool { self == .urdu }
@@ -526,7 +537,7 @@ extension AppThemeMode {
     var accentColor: Color {
         switch self {
         case .sepiaSandstone: return Color(red: 0.604, green: 0.420, blue: 0.149)
-        default: return .gold
+        case .system, .light, .dark, .emeraldBlack: return .gold
         }
     }
     /// Display name in the interface language (theme swatch picker).
@@ -567,7 +578,7 @@ struct SurahInfo: Identifiable, Codable, Hashable {
         case .urdu: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) آیات"
         case .english: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) Verses"
         case .hindi: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) आयतें"
-        case .spanish: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) Verses"
+        case .spanish: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) Versículos"
         case .bengali: return "\(transliteratedName) · \(revelationType.localizedLabel(language: language)) · \(ayahCount) আয়াত"
         }
     }
@@ -681,9 +692,12 @@ enum QuranReciter: String, Codable, CaseIterable, Identifiable {
     /// Quran.com recitation id (api.quran.com/api/v4/resources/recitations).
     /// Only used for chapter-audio timings, which per-ayah reciters never
     /// fetch. Noreen has no Quran.com recitation under this name (checked
-    /// 2026-12-09), so hers is 0 — an invalid id, so a future misuse fails
-    /// loudly instead of fetching another reciter's timings. The seven
-    /// build-10 reciters carry their real ids from the Android app
+    /// 2026-12-09), so hers is 0 — an invalid id, not a real recitation.
+    /// (Build 11 fix, audit m-M8: 0 does NOT "fail loudly" — a future
+    /// misuse would simply get an API error for recitation 0, not a crash
+    /// or assertion. It is safe only because no per-ayah reciter ever
+    /// passes it to fetchReciterVerseTimings.) The seven build-10
+    /// reciters carry their real ids from the Android app
     /// (same Quran.com recitations list).
     var quranComId: Int {
         switch self {
@@ -823,7 +837,7 @@ enum TranslationVoice: String, CaseIterable, Identifiable {
         switch self {
         case .urduShamshad: return "translations/urdu_shamshad_ali_khan_46kbps"
         case .englishIbrahimWalk: return "English/Sahih_Intnl_Ibrahim_Walk_192kbps"
-        default: return nil
+        case .device, .koreanQuranEnc, .koreanRecorded: return nil
         }
     }
 
@@ -902,10 +916,20 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
     var isFullSurahStreaming: Bool {
         self == .aswatFullSurah || self == .saudAlShuraimFullSurah
     }
-    var shortLabel: String {
+    /// Short label for compact UI. Build 11 fix (audit M-M3): this was
+    /// hardcoded Korean for every interface language, and the
+    /// Arabic-only mode hardcoded "(알 샤트리)" even when Settings chose
+    /// another reciter. It now takes the interface language, and the
+    /// Arabic-only mode carries no reciter name at all — the reciter
+    /// comes from Settings (see reciterLabel(for:language:)).
+    func shortLabel(language: AppLanguage) -> String {
+        // Arabic-only: no reciter name, so it can never name the
+        // wrong reciter.
+        if self == .arabicVerseSync { return language.arabicFontLabel }
+        if language != .korean { return localizedTitle(language: language) }
         switch self {
         case .bilingualVerseSync: return "아랍어+번역"
-        case .arabicVerseSync: return "아랍어 (알 샤트리)"
+        case .arabicVerseSync: return language.arabicFontLabel
         case .koreanVerseSync: return "번역 낭송"
         case .shatriKoreanVerseSync: return "아랍어+한국어"
         case .aswatFullSurah: return "와히드 + 한국어"
@@ -922,17 +946,20 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
         case (.bilingualVerseSync, .hindi): return "अरबी + अनुवाद"
         case (.bilingualVerseSync, .spanish): return "Árabe + traducción"
         case (.bilingualVerseSync, .bengali): return "আরবি + অনুবাদ"
-        case (.arabicVerseSync, .korean): return "아랍어 · 알 샤트리"
-        case (.arabicVerseSync, .urdu): return "عربی · الشاطری"
-        case (.arabicVerseSync, .english): return "Arabic · Al-Shatri"
-        case (.arabicVerseSync, .hindi): return "अरबी · अल-शातरी"
-        case (.arabicVerseSync, .spanish): return "Árabe · Al-Shatri"
-        case (.arabicVerseSync, .bengali): return "আরবি · আল-শাত্রী"
+        // Arabic-only carries no reciter name (same fix as shortLabel,
+        // M-M3): the reciter comes from Settings, so naming Al-Shatri
+        // here would be wrong whenever another reciter is chosen.
+        case (.arabicVerseSync, .korean): return "아랍어"
+        case (.arabicVerseSync, .urdu): return "عربی"
+        case (.arabicVerseSync, .english): return "Arabic"
+        case (.arabicVerseSync, .hindi): return "अरबी"
+        case (.arabicVerseSync, .spanish): return "Árabe"
+        case (.arabicVerseSync, .bengali): return "আরবি"
         case (.koreanVerseSync, .korean): return "번역 낭송"
         case (.koreanVerseSync, .urdu): return "ترجمہ کی تلاوت"
         case (.koreanVerseSync, .english): return "Translation · Verse Sync"
         case (.koreanVerseSync, .hindi): return "अनुवाद · वर्स सिंक"
-        case (.koreanVerseSync, .spanish): return "Traducción · Sincronización de Verses"
+        case (.koreanVerseSync, .spanish): return "Traducción · Sincronización de Versículos"
         case (.koreanVerseSync, .bengali): return "অনুবাদ · ভার্স সিঙ্ক"
         case (.aswatFullSurah, .korean): return "와히드 + 한국어"
         case (.aswatFullSurah, .urdu): return "وحید + کورین"
@@ -960,10 +987,15 @@ enum RecitationMode: String, Codable, CaseIterable, Identifiable {
     /// so those return that reciter's title — never a hardcoded Shatri.
     /// The full-surah modes keep their mode-specific labels (Saud /
     /// Waheed); translation-only has no Arabic reciter.
-    func reciterLabel(for reciter: QuranReciter) -> String {
+    /// Build 11 fix (audit m-M3): translation-only used to return
+    /// hardcoded English "Translation voice" in every interface; it now
+    /// returns the interface language's translation-voice label. The
+    /// language defaults to English so existing call sites compile —
+    /// pass settings.language to localise it.
+    func reciterLabel(for reciter: QuranReciter, language: AppLanguage = .english) -> String {
         switch self {
         case .bilingualVerseSync, .arabicVerseSync, .shatriKoreanVerseSync: return reciter.title
-        case .koreanVerseSync: return "Translation voice"
+        case .koreanVerseSync: return language.translationVoiceLabel
         case .aswatFullSurah: return "Waheed Zafar Qasmi + Korean"
         case .saudAlShuraimFullSurah: return "Saud Al-Shuraim + Korean"
         }
@@ -1075,7 +1107,7 @@ enum EnglishEdition: String, Codable, CaseIterable, Identifiable {
     var quranComTranslationId: Int? {
         switch self {
         case .sahih: return 20
-        default: return nil
+        case .taqiUsmani, .yusufAli, .maududi, .pickthall, .asad, .ahmedAli, .ahmedRazaKhan, .arberry, .daryabadi, .hilaliKhan, .itani, .mubarakpuri, .qarai, .qaribullahDarwish, .sarwar, .shakir, .wahiduddinKhan: return nil
         }
     }
     static func from(key: String?) -> EnglishEdition {
@@ -1098,7 +1130,7 @@ enum ReminderPortion: String, Codable, CaseIterable, Identifiable {
         case (.tenVerses, .urdu): return "10 آیات"
         case (.tenVerses, .english): return "10 Verses"
         case (.tenVerses, .hindi): return "10 आयतें"
-        case (.tenVerses, .spanish): return "10 Verses"
+        case (.tenVerses, .spanish): return "10 Versículos"
         case (.tenVerses, .bengali): return "10 আয়াত"
         case (.oneRuku, .korean): return "1루쿠"
         case (.oneRuku, .urdu): return "1 رکوع"
@@ -1148,12 +1180,45 @@ enum PrayerCalculationMethod: String, Codable, CaseIterable, Identifiable {
         case .ummAlQura: return 4
         }
     }
+    // English-only; kept for existing call sites. Prefer
+    // localizedTitle(language:) for anything shown in the UI
+    // (build 11 fix, audit m-M2).
     var title: String {
         switch self {
         case .muslimWorldLeague: return "Muslim World League"
         case .isna: return "ISNA (North America)"
         case .karachi: return "Karachi"
         case .ummAlQura: return "Umm al-Qura"
+        }
+    }
+    /// Name in the interface language (build 11 fix, audit m-M2 —
+    /// title was English-only). Proper nouns stay as-is.
+    func localizedTitle(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.muslimWorldLeague, .korean): return "무슬림 세계 연맹"
+        case (.muslimWorldLeague, .urdu): return "مسلم ورلڈ لیگ"
+        case (.muslimWorldLeague, .english): return "Muslim World League"
+        case (.muslimWorldLeague, .hindi): return "मुस्लिम वर्ल्ड लीग"
+        case (.muslimWorldLeague, .spanish): return "Liga Mundial Musulmana"
+        case (.muslimWorldLeague, .bengali): return "মুসলিম ওয়ার্ল্ড লিগ"
+        case (.isna, .korean): return "ISNA (북미)"
+        case (.isna, .urdu): return "ISNA (شمالی امریکہ)"
+        case (.isna, .english): return "ISNA (North America)"
+        case (.isna, .hindi): return "ISNA (उत्तरी अमेरिका)"
+        case (.isna, .spanish): return "ISNA (Norteamérica)"
+        case (.isna, .bengali): return "ISNA (উত্তর আমেরিকা)"
+        case (.karachi, .korean): return "카라치"
+        case (.karachi, .urdu): return "کراچی"
+        case (.karachi, .english): return "Karachi"
+        case (.karachi, .hindi): return "कराची"
+        case (.karachi, .spanish): return "Karachi"
+        case (.karachi, .bengali): return "করাচি"
+        case (.ummAlQura, .korean): return "움 알쿠라"
+        case (.ummAlQura, .urdu): return "ام القریٰ"
+        case (.ummAlQura, .english): return "Umm al-Qura"
+        case (.ummAlQura, .hindi): return "उम्म अल-क़ुरा"
+        case (.ummAlQura, .spanish): return "Umm al-Qura"
+        case (.ummAlQura, .bengali): return "উম্ম আল-কুরা"
         }
     }
 }
@@ -1167,7 +1232,53 @@ enum AsrJuristicMethod: String, Codable, CaseIterable, Identifiable {
 
 enum PrayerSlot: String, Codable, CaseIterable {
     case fajr, sunrise, dhuhr, asr, maghrib, isha
+    // English-only; kept for existing call sites. Prefer
+    // localizedTitle(language:) for anything shown in the UI
+    // (build 11 fix, audit m-M1).
     var title: String { rawValue.capitalized }
+
+    /// Prayer name in the interface language (build 11 fix, audit m-M1
+    /// — title was English-only in every interface).
+    func localizedTitle(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.fajr, .korean): return "파즈르"
+        case (.fajr, .urdu): return "فجر"
+        case (.fajr, .english): return "Fajr"
+        case (.fajr, .hindi): return "फ़ज्र"
+        case (.fajr, .spanish): return "Fajr"
+        case (.fajr, .bengali): return "ফজর"
+        case (.sunrise, .korean): return "일출"
+        case (.sunrise, .urdu): return "طلوعِ آفتاب"
+        case (.sunrise, .english): return "Sunrise"
+        case (.sunrise, .hindi): return "सूर्योदय"
+        case (.sunrise, .spanish): return "Amanecer"
+        case (.sunrise, .bengali): return "সূর্যোদয়"
+        case (.dhuhr, .korean): return "주흐르"
+        case (.dhuhr, .urdu): return "ظہر"
+        case (.dhuhr, .english): return "Dhuhr"
+        case (.dhuhr, .hindi): return "ज़ुहर"
+        case (.dhuhr, .spanish): return "Dhuhr"
+        case (.dhuhr, .bengali): return "যোহর"
+        case (.asr, .korean): return "아스르"
+        case (.asr, .urdu): return "عصر"
+        case (.asr, .english): return "Asr"
+        case (.asr, .hindi): return "अस्र"
+        case (.asr, .spanish): return "Asr"
+        case (.asr, .bengali): return "আসর"
+        case (.maghrib, .korean): return "마그리브"
+        case (.maghrib, .urdu): return "مغرب"
+        case (.maghrib, .english): return "Maghrib"
+        case (.maghrib, .hindi): return "मग़रिब"
+        case (.maghrib, .spanish): return "Maghrib"
+        case (.maghrib, .bengali): return "মাগরিব"
+        case (.isha, .korean): return "이샤"
+        case (.isha, .urdu): return "عشاء"
+        case (.isha, .english): return "Isha"
+        case (.isha, .hindi): return "इशा"
+        case (.isha, .spanish): return "Isha"
+        case (.isha, .bengali): return "এশা"
+        }
+    }
 }
 
 struct PrayerCityPreset: Identifiable, Codable, Hashable {

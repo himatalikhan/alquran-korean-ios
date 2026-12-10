@@ -10,6 +10,10 @@ import CoreText
 struct MushafView: View {
     let surah: SurahInfo
     let ayahs: [AyahItem]
+    /// Build 11 cold-audit fix (M-R2): the ayah "Continue reading" /
+    /// Siri asked for — the view opens on the page containing it
+    /// instead of page 1. ReaderScreen passes the clamped start ayah.
+    let startAyah: Int
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var audio: AudioService
     @Binding var isFullScreen: Bool
@@ -54,9 +58,21 @@ struct MushafView: View {
     /// Western digits → Eastern Arabic numerals (١٢٣), Urdu only —
     /// same rule as the ReaderScreen medallion.
     private func markerDigits(_ number: Int) -> String {
-        guard settings.language == .urdu else { return String(number) }
+        easternDigits(String(number))
+    }
+
+    /// Convert any Western digits in `text` to Eastern Arabic numerals,
+    /// Urdu only. Shared by the ayah markers and the footer labels
+    /// (M-U1): the labels are built in Models.swift, which this file
+    /// must not edit, so the conversion is applied to the finished
+    /// label string here instead.
+    private func easternDigits(_ text: String) -> String {
+        guard settings.language == .urdu else { return text }
         let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]
-        return String(number).map { digits[$0.wholeNumberValue ?? 0] }.joined()
+        return text.map { ch -> String in
+            guard let value = ch.wholeNumberValue else { return String(ch) }
+            return digits[value]
+        }.joined()
     }
 
     /// Char offset where each ayah starts in the continuous string.
@@ -75,6 +91,21 @@ struct MushafView: View {
         return map
     }
 
+    /// Char offset where each ayah ends in the continuous string
+    /// (UTF-16, like ayahStartOffsets). An ayah's end is its start
+    /// plus its Arabic text and marker; the joining space belongs to
+    /// the gap before the next ayah.
+    private var ayahEndOffsets: [Int: Int] {
+        var map: [Int: Int] = [:]
+        var offset = 0
+        for ayah in ayahs {
+            if offset > 0 { offset += 1 } // the joining space
+            offset += ayah.arabicUthmani.utf16.count + ayahMarker(ayah.ayahNumber).utf16.count
+            map[ayah.ayahNumber] = offset
+        }
+        return map
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
@@ -85,9 +116,10 @@ struct MushafView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .onAppear { repaginate(size: size) }
+            .onAppear { repaginate(size: size); jumpToStartAyah() }
             .onChange(of: size) { _, newSize in repaginate(size: newSize) }
             .onChange(of: ayahs.count) { _, _ in repaginate(size: size) }
+            .onChange(of: surah.number) { _, _ in repaginate(size: size); jumpToStartAyah() }
             .onChange(of: settings.arabicFontSize) { _, _ in repaginate(size: size) }
             .onChange(of: currentPage) { _, _ in
                 // A page change the app made itself is not a manual swipe.
@@ -156,13 +188,17 @@ struct MushafView: View {
                     }
                     Spacer()
                     if let playing = audio.currentAyah, page.ayahNumbers.contains(playing) {
-                        Text(settings.language.playingAyahLabel(playing))
+                        Text(easternDigits(settings.language.playingAyahLabel(playing)))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.emerald)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
-                    Text(settings.language.pageOfLabel(page.id + 1, total: pages.count))
+                    Text(easternDigits(settings.language.pageOfLabel(page.id + 1, total: pages.count)))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Button {
                         if currentPage < pages.count - 1 {
                             withAnimation { currentPage += 1 }
@@ -182,7 +218,13 @@ struct MushafView: View {
     }
 
     private func pageAttributedText(_ page: MushafPage) -> AttributedString {
-        let sub = continuousText.attributedSubstring(from: page.range)
+        // Defensive clamp (M-U3): a stale page range from a previous
+        // surah must never slice past the end of the current text —
+        // attributedSubstring throws on an out-of-bounds NSRange.
+        let text = continuousText
+        let location = min(page.range.location, text.length)
+        let length = min(page.range.length, max(0, text.length - location))
+        let sub = text.attributedSubstring(from: NSRange(location: location, length: length))
         let mutable = NSMutableAttributedString(attributedString: sub)
         let paragraph = NSMutableParagraphStyle()
         paragraph.baseWritingDirection = .rightToLeft
@@ -225,7 +267,13 @@ struct MushafView: View {
             let path = CGPath(rect: CGRect(origin: .zero, size: CGSize(width: pageWidth, height: pageHeight)), transform: nil)
             let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, nil)
             let visible = CTFrameGetVisibleStringRange(frame)
-            guard visible.length > 0 else { break }
+            guard visible.length > 0 else {
+                // A frame that yields no visible characters must not
+                // silently drop the rest of the surah — keep the
+                // remainder as one final page instead.
+                ranges.append(NSRange(location: offset, length: mutable.length - offset))
+                break
+            }
             ranges.append(NSRange(location: visible.location, length: visible.length))
             offset = visible.location + visible.length
         }
@@ -233,13 +281,33 @@ struct MushafView: View {
             ranges = [NSRange(location: 0, length: mutable.length)]
         }
         let starts = ayahStartOffsets
+        let ends = ayahEndOffsets
         pages = ranges.enumerated().map { idx, range in
+            // M-U2 — attribute an ayah to every page its text overlaps,
+            // not just the page where it starts: a long ayah spanning
+            // pages must be playable and auto-scrollable from every
+            // page it appears on.
+            let pageStart = range.location
+            let pageEnd = range.location + range.length
             let ayahsOnPage = ayahs.filter { ayah in
                 let start = starts[ayah.ayahNumber] ?? 0
-                return start >= range.location && start < range.location + range.length
+                let end = ends[ayah.ayahNumber] ?? start
+                return start < pageEnd && end > pageStart
             }.map(\.ayahNumber)
             return MushafPage(id: idx, range: range, ayahNumbers: ayahsOnPage)
         }
         currentPage = min(currentPage, max(0, pages.count - 1))
+    }
+
+    /// Build 11 cold-audit fix (M-R2): open on the page containing
+    /// startAyah (M-U2 overlap attribution guarantees every ayah is
+    /// on at least one page). Marked as an app-made change, not a
+    /// manual swipe. A no-op when startAyah is 1 or the pages are
+    /// not built yet.
+    private func jumpToStartAyah() {
+        guard startAyah > 1, !pages.isEmpty else { return }
+        guard let idx = pages.firstIndex(where: { $0.ayahNumbers.contains(startAyah) }) else { return }
+        autoScrolling = true
+        currentPage = idx
     }
 }

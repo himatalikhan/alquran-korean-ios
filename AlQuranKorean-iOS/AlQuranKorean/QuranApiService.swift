@@ -99,7 +99,10 @@ final class QuranApiService {
     static func cleanHtmlText(_ raw: String) -> String {
         var text = raw
         // Remove <sup> footnotes entirely, like Android's supFootnoteRegex.
-        text = text.replacingOccurrences(of: "<sup[^>]*>.*?</sup>", with: "", options: [.regularExpression, .caseInsensitive])
+        // .dotMatchesLineSeparators: a multi-line <sup>…</sup> block must
+        // still match (m-Q4 cold audit: without it the regex stopped at
+        // the first newline and the footnote text leaked into the ayah).
+        text = text.replacingOccurrences(of: "<sup[^>]*>.*?</sup>", with: "", options: [.regularExpression, .caseInsensitive, .dotMatchesLineSeparators])
         text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: "&nbsp;", with: " ")
             .replacingOccurrences(of: "&amp;", with: "&")
@@ -119,6 +122,16 @@ final class QuranApiService {
         return latin > 0
     }
 
+    /// Ayah number from a Quran.com `verse_key` ("surah:ayah"). Requires
+    /// exactly two components and the first to equal the requested surah
+    /// (m-Q2 cold audit): a bare number, a malformed key, or a key from
+    /// another surah must never be keyed into this surah's map.
+    private static func ayahNumber(fromVerseKey key: String, surah: Int) -> Int? {
+        let parts = key.split(separator: ":")
+        guard parts.count == 2, Int(parts[0]) == surah, let ayah = Int(parts[1]), ayah > 0 else { return nil }
+        return ayah
+    }
+
     // MARK: - Arabic (Uthmani)
 
     /// Quran.com v4 Uthmani verses, with AlQuran Cloud fallback — as in Android fetchUthmaniArabic.
@@ -131,7 +144,7 @@ final class QuranApiService {
                 var out: [Int: String] = [:]
                 for v in verses {
                     if let key = v["verse_key"] as? String,
-                       let ayah = Int(key.split(separator: ":").last ?? ""),
+                       let ayah = Self.ayahNumber(fromVerseKey: key, surah: surah),
                        let text = v["text_uthmani"] as? String {
                         out[ayah] = Self.cleanHtmlText(text)
                     }
@@ -153,6 +166,9 @@ final class QuranApiService {
                     out[n] = Self.cleanHtmlText(text)
                 }
             }
+            // M-Q2 cold audit: an empty (or partial) fallback map used to
+            // be returned as success and rendered a blank surah.
+            guard out.count == ayahs.count else { throw QuranApiError.decoding(url) }
             return out
         }
     }
@@ -169,18 +185,46 @@ final class QuranApiService {
     /// ko.korean (same Hamid Choi text, verified live). Only if all
     /// three fail does this throw, so the surah shows a load error
     /// rather than another language's text.
-    func fetchKoreanTranslation(surahNumber: Int, edition: KoreanEdition) async throws -> [Int: String] {
+    /// Returns the map plus the edition that actually supplied it
+    /// (M-Q3 cold audit): the caller must cache under the supplying
+    /// edition's key, not the requested one — otherwise Hamid text
+    /// served as a Rowwad fallback would be stored as "Rowwad".
+    func fetchKoreanTranslation(surahNumber: Int, edition: KoreanEdition) async throws -> ([Int: String], KoreanEdition) {
         // Build 11 (C25): each source gets ~10 s, so a slow connection
         // fails fast — three sources ≈ 30 s worst case, not ~90 s of
         // silence before the reader shows a load error.
-        if let map = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: edition, timeout: 10) {
-            return map
-        }
+        let count = SurahCatalog.surah(number: surahNumber)?.ayahCount ?? 286
+        // X2 — a partial map no longer rejects the whole surah: the
+        // missing ayahs are filled from the next source, so the reader
+        // never sees a partial map (a missing ayah would render blank —
+        // fetchSurah uses `translationMap[ayah] ?? ""`). An EMPTY source
+        // still throws and falls through — that is what skips Rowwad's
+        // empty surahs 14–35. Failover behaviour is preserved; the map is
+        // cached under the requested edition (M-Q3), so a handful of
+        // ayahs may be fallback-edition text — the alternative (dropping
+        // the whole surah's edition for one blank verse) is worse.
         let other: KoreanEdition = edition == .rowwad ? .hamid : .rowwad
-        if let map = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: other, timeout: 10) {
-            return map
+        if var map = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: edition, timeout: 10) {
+            if map.count < count {
+                if let fill = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: other, timeout: 10) {
+                    for (k, v) in fill where map[k] == nil { map[k] = v }
+                }
+                if map.count < count,
+                   let fill = try? await fetchKoreanAlQuranCloud(surahNumber: surahNumber, timeout: 10) {
+                    for (k, v) in fill where map[k] == nil { map[k] = v }
+                }
+            }
+            return (map, edition)
         }
-        return try await fetchKoreanAlQuranCloud(surahNumber: surahNumber, timeout: 10)
+        if var map = try? await fetchKoreanQuranEnc(surahNumber: surahNumber, edition: other, timeout: 10) {
+            if map.count < count,
+               let fill = try? await fetchKoreanAlQuranCloud(surahNumber: surahNumber, timeout: 10) {
+                for (k, v) in fill where map[k] == nil { map[k] = v }
+            }
+            return (map, other)
+        }
+        // AlQuran Cloud ko.korean is the same Hamid Choi text.
+        return (try await fetchKoreanAlQuranCloud(surahNumber: surahNumber, timeout: 10), .hamid)
     }
 
     /// One QuranEnc edition. Throws when the result is empty or
@@ -208,15 +252,19 @@ final class QuranApiService {
                 out[ayah] = cleaned
             } else if let aya = item["aya"] as? Int {
                 out[aya] = cleaned
-            } else if let id = item["id"] as? String, let ayah = Int(id) {
-                out[ayah] = cleaned
-            } else if let id = item["id"] as? Int {
-                out[id] = cleaned
             }
+            // M-Q1 cold audit: NO "id" fallback here. "id" is the global
+            // verse number (surah 2 starts at id 8), so keying on it
+            // silently shifted every ayah and the count guard still
+            // passed. An item without a parseable "aya" is skipped, so
+            // the count guard below throws and the next source is tried.
         }
-        // Incomplete (some ayahs missing or empty) counts as failure:
-        // a partial Korean map would show English for the missing ayahs.
-        guard out.count == result.count else { throw QuranApiError.decoding(url) }
+        // X2 — empty counts as failure (this is what skips Rowwad's empty
+        // surahs 14–35): the caller falls through to the next source. A
+        // PARTIAL map is returned, not thrown: the caller fills the
+        // missing ayahs from the next source, so the reader never sees a
+        // partial map (a missing ayah would render blank).
+        guard !out.isEmpty else { throw QuranApiError.decoding(url) }
         return out
     }
 
@@ -259,6 +307,9 @@ final class QuranApiService {
                 out[n] = Self.cleanHtmlText(text)
             }
         }
+        // M-Q2 cold audit: an empty/partial map must throw, not render
+        // a blank surah as success.
+        guard out.count == ayahs.count else { throw QuranApiError.decoding(url) }
         return out
     }
 
@@ -279,6 +330,10 @@ final class QuranApiService {
                 out[n] = Self.cleanHtmlText(text)
             }
         }
+        // M-Q2 cold audit: an empty/partial map must throw, not render
+        // a blank surah as success. (Covers Hindi/Spanish/Bengali and
+        // transliteration, which all share this helper.)
+        guard out.count == ayahs.count else { throw QuranApiError.decoding(url) }
         return out
     }
 
@@ -344,9 +399,16 @@ final class QuranApiService {
                     }
                 }
             }
-            let valid = out.filter { Self.isValidEnglishTranslation($0.value) }
-            if !valid.isEmpty { return valid }
-            throw QuranApiError.decoding(url)
+            // m-Q5 cold audit: silently dropping the verses that fail
+            // the Latin check left gaps with no error. If at least 90%
+            // of the verses are valid, return the whole map (a bad verse
+            // shows as-is rather than vanishing); if more than 10% fail,
+            // the data is untrustworthy — throw so the Quran.com
+            // fallback below is tried.
+            guard !out.isEmpty else { throw QuranApiError.decoding(url) }
+            let validCount = out.values.filter { Self.isValidEnglishTranslation($0) }.count
+            guard validCount * 10 >= out.count * 9 else { throw QuranApiError.decoding(url) }
+            return out
         } catch {
             // Fallback: Quran.com translations (resolve the Taqi Usmani translation id first).
             let list = try await getJSON("https://api.quran.com/api/v4/resources/translations?language=en")
@@ -369,7 +431,7 @@ final class QuranApiService {
                 guard let verses = json["verses"] as? [[String: Any]], !verses.isEmpty else { break }
                 for v in verses {
                     if let key = v["verse_key"] as? String,
-                       let ayah = Int(key.split(separator: ":").last ?? ""),
+                       let ayah = Self.ayahNumber(fromVerseKey: key, surah: surah),
                        let translations = v["translations"] as? [[String: Any]],
                        let text = translations.first?["text"] as? String {
                         out[ayah] = Self.cleanHtmlText(text)
@@ -379,6 +441,9 @@ final class QuranApiService {
                 if page >= totalPages { break }
                 page += 1
             }
+            // M-Q2 cold audit: an empty fallback map must throw, not
+            // render a blank surah as success.
+            guard !out.isEmpty else { throw QuranApiError.decoding("quran.com translations \(tid) chapter \(surah)") }
             return out
         }
     }
@@ -420,15 +485,17 @@ final class QuranApiService {
     /// (resource 20) is used — verified live 2026-12-08: 79 of 286
     /// verses in Surah 2 carry markers; the AlQuran Cloud editions
     /// (including en.sahih) and Taqi Usmani carry none.
-    func fetchSahihFootnoteMarkers(surahNumber: Int) async -> [Int: [Footnote]] {
+    /// `timeout` is short (8 s, M-Q4 cold audit): this fetch is
+    /// best-effort and must never stall the surah load for 30 s.
+    func fetchSahihFootnoteMarkers(surahNumber: Int, timeout: TimeInterval = 8) async -> [Int: [Footnote]] {
         let surah = min(max(surahNumber, 1), 114)
         let url = "https://api.quran.com/api/v4/verses/by_chapter/\(surah)?translations=20&per_page=300"
-        guard let json = try? await getJSON(url),
+        guard let json = try? await getJSON(url, timeout: timeout),
               let verses = json["verses"] as? [[String: Any]] else { return [:] }
         var out: [Int: [Footnote]] = [:]
         for v in verses {
             guard let key = v["verse_key"] as? String,
-                  let ayah = Int(key.split(separator: ":").last ?? ""),
+                  let ayah = Self.ayahNumber(fromVerseKey: key, surah: surah),
                   let translations = v["translations"] as? [[String: Any]],
                   let text = translations.first?["text"] as? String else { continue }
             let (_, markers) = Self.extractFootnoteMarkers(from: text)
@@ -446,6 +513,9 @@ final class QuranApiService {
     /// Text is fetched on tap (not at surah load) so a surah with many
     /// footnotes costs one extra call, not one per footnote.
     func fetchFootnoteText(id: Int) async -> String? {
+        // m-Q3 cold audit: an id of 0 or below can never be a real
+        // Quran.com foot_note id — don't even send the request.
+        guard id > 0 else { return nil }
         let url = "https://api.quran.com/api/v4/foot_notes/\(id)"
         guard let json = try? await getJSON(url),
               let note = json["foot_note"] as? [String: Any],
@@ -462,7 +532,11 @@ final class QuranApiService {
     /// Quran.com text is Markdown-ish (## headings) — headings are stripped.
     func fetchTafsir(surahNumber: Int, ayahNumber: Int, language: AppLanguage) async -> String? {
         let surah = min(max(surahNumber, 1), 114)
-        let ayah = max(ayahNumber, 1)
+        // m-Q3 cold audit: clamp to the surah's ayah count (a stale
+        // saved ayah must not build a URL for a verse that doesn't
+        // exist); unknown surah falls back to 286, the longest surah.
+        let ayahCount = SurahCatalog.surah(number: surah)?.ayahCount ?? 286
+        let ayah = min(max(ayahNumber, 1), ayahCount)
         switch language {
         case .korean:
             return nil
@@ -541,7 +615,7 @@ final class QuranApiService {
         var out: [Int: [WordMeaning]] = [:]
         for v in verses {
             guard let key = v["verse_key"] as? String,
-                  let ayah = Int(key.split(separator: ":").last ?? ""),
+                  let ayah = Self.ayahNumber(fromVerseKey: key, surah: surah),
                   let words = v["words"] as? [[String: Any]] else { continue }
             var meanings: [WordMeaning] = []
             for w in words {
@@ -553,6 +627,9 @@ final class QuranApiService {
             }
             if !meanings.isEmpty { out[ayah] = meanings }
         }
+        // M-Q2 cold audit: an empty map must throw, not succeed with
+        // no word meanings at all.
+        guard !out.isEmpty else { throw QuranApiError.decoding(url) }
         return out
     }
 
@@ -583,8 +660,19 @@ final class QuranApiService {
             .appendingPathComponent("\(language.rawValue)-\(editionKey)-\(String(format: "%03d", surah)).json")
     }
 
+    /// Cache TTL: 30 days (m-Q6 cold audit). The age is the cache
+    /// file's modification date, so no new file format is needed — a
+    /// successful fetch (or background refresh) rewrites the file and
+    /// resets the clock. An entry older than 30 days is treated as a
+    /// miss and refetched from the network instead of serving stale
+    /// text indefinitely while offline.
+    private static let translationCacheTTL: TimeInterval = 30 * 24 * 60 * 60
+
     private func cachedTranslation(surah: Int, language: AppLanguage, editionKey: String) -> [Int: String]? {
         guard let url = translationCacheURL(surah: surah, language: language, editionKey: editionKey),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let modified = attrs[.modificationDate] as? Date,
+              Date().timeIntervalSince(modified) <= Self.translationCacheTTL,
               let data = try? Data(contentsOf: url),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return nil }
         var out: [Int: String] = [:]
@@ -610,28 +698,35 @@ final class QuranApiService {
     /// languages, so the surah loaded Arabic-only with no error shown.
     /// The reader already shows its error screen + Retry when
     /// fetchSurah throws (ReaderScreen.load(), first load).
+    /// Returns the map plus the edition key that actually supplied the
+    /// text (M-Q3 cold audit): for Korean this is the fallback
+    /// edition's key when the requested one failed; for other languages
+    /// it is the requested edition's key. The caller caches under
+    /// this key, never under the requested one.
     private func fetchTranslationFromNetwork(
         surahNumber: Int,
         edition: KoreanEdition,
         language: AppLanguage,
         englishEdition: EnglishEdition
-    ) async throws -> [Int: String] {
+    ) async throws -> ([Int: String], String) {
         let surah = min(max(surahNumber, 1), 114)
+        let requestedKey = Self.translationCacheEditionKey(language: language, koreanEdition: edition, englishEdition: englishEdition)
         switch language {
         case .korean:
             // Korean failure fails the load (as before): a surah must never
             // silently show another language's text in place of Korean.
-            return try await fetchKoreanTranslation(surahNumber: surah, edition: edition)
+            let (map, supplying) = try await fetchKoreanTranslation(surahNumber: surah, edition: edition)
+            return (map, supplying.apiKey)
         case .urdu:
-            return try await fetchUrduJalandhry(surahNumber: surah)
+            return (try await fetchUrduJalandhry(surahNumber: surah), requestedKey)
         case .english:
-            return try await fetchEnglishTranslation(surahNumber: surah, edition: englishEdition)
+            return (try await fetchEnglishTranslation(surahNumber: surah, edition: englishEdition), requestedKey)
         case .hindi:
-            return try await fetchHindiTranslation(surahNumber: surah)
+            return (try await fetchHindiTranslation(surahNumber: surah), requestedKey)
         case .spanish:
-            return try await fetchSpanishTranslation(surahNumber: surah)
+            return (try await fetchSpanishTranslation(surahNumber: surah), requestedKey)
         case .bengali:
-            return try await fetchBengaliTranslation(surahNumber: surah)
+            return (try await fetchBengaliTranslation(surahNumber: surah), requestedKey)
         }
     }
 
@@ -649,6 +744,8 @@ final class QuranApiService {
     /// Translation text is cached on disk per surah + language + edition
     /// (build 11, C25): a cached surah serves at once and refreshes in
     /// the background; a cache miss fetches from the network and saves.
+    /// A Korean fallback is cached under the edition that actually
+    /// supplied it, not the requested one (M-Q3 cold audit).
     func fetchSurah(
         surahNumber: Int,
         edition: KoreanEdition,
@@ -656,31 +753,46 @@ final class QuranApiService {
         englishEdition: EnglishEdition = .taqiUsmani
     ) async throws -> [AyahItem] {
         let surah = min(max(surahNumber, 1), 114)
-        async let arabic = fetchUthmaniArabic(surahNumber: surah)
-        let arabicMap = try await arabic
         let editionKey = Self.translationCacheEditionKey(language: language, koreanEdition: edition, englishEdition: englishEdition)
+        // M-Q4 cold audit: Arabic and translation used to load strictly
+        // one after the other, and the footnote fetch after them — up
+        // to ~90 s worst case before the reader showed text or an
+        // error. All three now start together: Arabic and translation
+        // in parallel, and the footnote fetch alongside them with a
+        // short 8 s timeout. The footnote fetch still never fails the
+        // load — it returns [:] on any failure, and a footnote error
+        // only ever means "no footnote numbers", never an error screen.
+        async let arabic = fetchUthmaniArabic(surahNumber: surah)
+        async let footnotes: [Int: [Footnote]] = (language == .english && englishEdition == .sahih)
+            ? await fetchSahihFootnoteMarkers(surahNumber: surah)
+            : [:]
         let translationMap: [Int: String]
+        let supplyingEditionKey: String
         if let cached = cachedTranslation(surah: surah, language: language, editionKey: editionKey) {
             // Serve the cached text at once; refresh it in the
             // background for the next open (a failed refresh leaves
             // the stored file untouched).
             translationMap = cached
+            supplyingEditionKey = editionKey
             Task {
-                if let fresh = try? await QuranApiService.shared.fetchTranslationFromNetwork(surahNumber: surah, edition: edition, language: language, englishEdition: englishEdition) {
-                    QuranApiService.shared.saveCachedTranslation(fresh, surah: surah, language: language, editionKey: editionKey)
+                if let (fresh, freshKey) = try? await QuranApiService.shared.fetchTranslationFromNetwork(surahNumber: surah, edition: edition, language: language, englishEdition: englishEdition) {
+                    QuranApiService.shared.saveCachedTranslation(fresh, surah: surah, language: language, editionKey: freshKey)
                 }
             }
         } else {
-            translationMap = try await fetchTranslationFromNetwork(surahNumber: surah, edition: edition, language: language, englishEdition: englishEdition)
-            saveCachedTranslation(translationMap, surah: surah, language: language, editionKey: editionKey)
+            let (map, key) = try await fetchTranslationFromNetwork(surahNumber: surah, edition: edition, language: language, englishEdition: englishEdition)
+            translationMap = map
+            supplyingEditionKey = key
+            // M-Q3 cold audit: cache under the edition that actually
+            // supplied the text (a Korean fallback must not be stored
+            // as the requested edition).
+            saveCachedTranslation(translationMap, surah: surah, language: language, editionKey: supplyingEditionKey)
         }
+        let arabicMap = try await arabic
         // Footnotes (build 8): only Quran.com's Saheeh International
         // carries numbered footnotes. One extra call per surah load;
         // the showFootnotes toggle gates display, not this fetch.
-        var footnoteMap: [Int: [Footnote]] = [:]
-        if language == .english && englishEdition == .sahih {
-            footnoteMap = await fetchSahihFootnoteMarkers(surahNumber: surah)
-        }
+        let footnoteMap = await footnotes
         let info = SurahCatalog.surah(number: surah)
         let count = info?.ayahCount ?? (arabicMap.keys.max() ?? 0)
         return (1...max(count, 1)).map { ayah in
@@ -714,14 +826,19 @@ final class QuranApiService {
         let surah = min(max(surahNumber, 1), 114)
         let url = "https://api.quran.com/api/v4/chapter_recitations/\(reciterId)/\(surah)?segments=true"
         let json = try await getJSON(url)
-        guard let audioFile = json["audio_file"] as? [String: Any] else { return [] }
+        // m-Q7 cold audit: a missing audio_file used to return [] and
+        // the caller could not tell "no timings" from "bad response".
+        // Throw instead — the caller (AudioService.playChapterSync)
+        // already treats a throw the same way (empty timings → sync
+        // unavailable error), so this only makes the failure explicit.
+        guard let audioFile = json["audio_file"] as? [String: Any] else { throw QuranApiError.decoding(url) }
         let raw = (audioFile["verse_timings"] as? [[String: Any]])
             ?? (audioFile["timestamps"] as? [[String: Any]])
             ?? []
         var out: [VerseTiming] = []
         for item in raw {
             let verseKey = item["verse_key"] as? String ?? ""
-            let ayah = Int(verseKey.split(separator: ":").last ?? "")
+            let ayah = (verseKey.isEmpty ? nil : Self.ayahNumber(fromVerseKey: verseKey, surah: surah))
                 ?? item["verse_number"] as? Int
                 ?? item["ayah"] as? Int
             guard let ayah, ayah > 0 else { continue }
@@ -770,36 +887,52 @@ final class QuranApiService {
         return [URL(string: "\(waheedBaseURL)/\(pad).mp3")].compactMap { $0 }
     }
 
-    static func buildShatriEveryAyahURL(surahNumber: Int, ayahNumber: Int) -> URL? {
-        URL(string: "https://everyayah.com/data/Abu_Bakr_Ash-Shaatree_128kbps/\(String(format: "%03d%03d", surahNumber, ayahNumber)).mp3")
+    /// Validated surah/ayah for the per-ayah audio URL builders (m-Q1
+    /// cold audit): surah 1…114 and ayah ≥ 1, else nil — the same rule
+    /// buildSurahAudioURL and buildAswatSurahAudioURLs already apply.
+    /// (Ayah has no upper bound here: the per-surah count needs the
+    /// catalog, and callers clamp against it.)
+    private static func validAyahURL(surahNumber: Int, ayahNumber: Int) -> (surah: Int, ayah: Int)? {
+        guard (1...114).contains(surahNumber), ayahNumber >= 1 else { return nil }
+        return (surahNumber, ayahNumber)
     }
 
-    /// Per-ayah Korean translation audio from R2: "001001.mp3" for Surah 1,
+    static func buildShatriEveryAyahURL(surahNumber: Int, ayahNumber: Int) -> URL? {
+        guard let (surah, ayah) = validAyahURL(surahNumber: surahNumber, ayahNumber: ayahNumber) else { return nil }
+        return URL(string: "https://everyayah.com/data/Abu_Bakr_Ash-Shaatree_128kbps/\(String(format: "%03d%03d", surah, ayah)).mp3")
+    }
+
+    /// Per-ayah Korean translation audio from the user's Cloudflare
+    /// Worker (korean-ayahs.himatali.workers.dev — NOT the plain R2
+    /// URL, which is not the primary source): "001001.mp3" for Surah 1,
     /// Ayah 1 — 6-digit zero-padded, no underscore. Used by the Shatri +
     /// Korean verse-sync mode (AudioService.playKoreanAyahAudio).
     static func buildKoreanAyahAudioURL(surahNumber: Int, ayahNumber: Int) -> URL? {
-        URL(string: "\(koreanAyahAudioBaseURL)/\(String(format: "%03d%03d", surahNumber, ayahNumber)).mp3")
+        guard let (surah, ayah) = validAyahURL(surahNumber: surahNumber, ayahNumber: ayahNumber) else { return nil }
+        return URL(string: "\(koreanAyahAudioBaseURL)/\(String(format: "%03d%03d", surah, ayah)).mp3")
     }
 
     /// Per-ayah translation-voice audio URL for the selected voice.
     /// EveryAyah folders verified live 2026-11-30 (001001.mp3 = HTTP 200):
     /// Urdu Shamshad Ali Khan, English Ibrahim Walk. (Farhat Hashmi removed in build 5.)
     static func buildTranslationVoiceURL(voice: TranslationVoice, editionKey: String, surahNumber: Int, ayahNumber: Int) -> URL? {
+        guard let (surah, ayah) = validAyahURL(surahNumber: surahNumber, ayahNumber: ayahNumber) else { return nil }
         switch voice {
         case .device: return nil
         case .koreanQuranEnc:
-            return buildQuranEncVerseAudioURL(editionKey: editionKey, surahNumber: surahNumber, ayahNumber: ayahNumber)
+            return buildQuranEncVerseAudioURL(editionKey: editionKey, surahNumber: surah, ayahNumber: ayah)
         case .koreanRecorded:
             // Build 11 (B2): recorded Korean translation audio from the
             // Cloudflare Worker — the same clips as the recitation mode.
-            return buildKoreanAyahAudioURL(surahNumber: surahNumber, ayahNumber: ayahNumber)
+            return buildKoreanAyahAudioURL(surahNumber: surah, ayahNumber: ayah)
         default:
             guard let folder = voice.everyAyahFolder else { return nil }
-            return URL(string: "https://everyayah.com/data/\(folder)/\(String(format: "%03d%03d", surahNumber, ayahNumber)).mp3")
+            return URL(string: "https://everyayah.com/data/\(folder)/\(String(format: "%03d%03d", surah, ayah)).mp3")
         }
     }
 
     static func buildQuranEncVerseAudioURL(editionKey: String, surahNumber: Int, ayahNumber: Int) -> URL? {
-        URL(string: "https://d.quranenc.com/data/audio/\(editionKey)/\(String(format: "%03d%03d", surahNumber, ayahNumber)).mp3")
+        guard let (surah, ayah) = validAyahURL(surahNumber: surahNumber, ayahNumber: ayahNumber) else { return nil }
+        return URL(string: "https://d.quranenc.com/data/audio/\(editionKey)/\(String(format: "%03d%03d", surah, ayah)).mp3")
     }
 }

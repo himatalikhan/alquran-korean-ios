@@ -40,8 +40,42 @@ final class AudioService: ObservableObject {
     @Published private(set) var isReconnecting = false
     private var reconnectAttempt = 0
     private var reconnectTask: Task<Void, Never>?
+    /// Build 11 cold-audit fix (M-S6) — a retry already in flight, so a
+    /// second trigger (backoff task racing a network path update) returns
+    /// early instead of starting the same ayah twice. Set in
+    /// retryCurrentAyah, cleared by cancelReconnect and by
+    /// handlePlaybackFailure when the retried clip fails again.
+    private var isRetrying = false
     private var networkMonitor: NWPathMonitor?
     private var playbackGeneration = 0
+    /// Build 11 cold-audit fix (M-S5) — serial number for TTS calls.
+    /// Each speakTranslation takes the next number; its timeout only
+    /// stops the synthesizer while its own number is still current, so
+    /// a superseded call can never silence the utterance that replaced
+    /// it. Per-call delegates are retained in activeSpeechDelegates
+    /// (AVSpeechSynthesizer.delegate is weak) and each call clears the
+    /// synthesizer delegate only if it is still the one it installed.
+    private var speechGeneration = 0
+    private var activeSpeechDelegates: Set<SpeechFinishDelegate> = []
+    /// Build 11 cold-audit fix (M-S4) — the session stop() just cleared,
+    /// so resume() can restart it after a real stop (stop() clears
+    /// ayahs/currentSurah/currentAyah, which the restart reads).
+    /// Captured in stop() only when a session is actually loaded.
+    private struct LastSession {
+        var surah: Int
+        var ayah: Int
+        var ayahs: [AyahItem]
+        var mode: RecitationMode
+        var translationLanguage: AppLanguage?
+    }
+    private var lastSession: LastSession?
+    /// Build 11 cold-audit fix (m-S8) — the no-voice TTS signal is
+    /// shown once per translation-only run, not on every ayah.
+    private var translationNoVoiceErrorShown = false
+    /// Build 11 cold-audit fix (m-S7) — every part of a multi-part
+    /// full-surah file, in order, so the seek slider can report the
+    /// position/duration of the whole surah instead of the current part.
+    private var fullSurahItems: [AVPlayerItem] = []
     /// Hifz repeat session state (settings live in AppSettings).
     /// repeatAyahPlays = times the current ayah has finished in .oneAyah
     /// mode; repeatLoopPlays = times the stretch has finished in
@@ -85,7 +119,15 @@ final class AudioService: ObservableObject {
     private let speechSynthesizer = AVSpeechSynthesizer()
     private var speechDelegate: SpeechFinishDelegate?
     @Published var playbackSpeed: Double = 1.0 {
-        didSet { player?.rate = isPlaying ? Float(playbackSpeed) : 0; player?.defaultRate = Float(playbackSpeed) }
+        didSet {
+            player?.rate = isPlaying ? Float(playbackSpeed) : 0
+            player?.defaultRate = Float(playbackSpeed)
+            // Build 11 cold-audit fix (M-S1) — the separate
+            // (translation/Korean) player has its own rate: a speed
+            // change during a separate clip must reach it too.
+            activeSeparatePlayer?.rate = isPlaying ? Float(playbackSpeed) : 0
+            activeSeparatePlayer?.defaultRate = Float(playbackSpeed)
+        }
     }
 
     private var player: AVPlayer?
@@ -156,7 +198,7 @@ final class AudioService: ObservableObject {
                 // names that reciter.
                 info[MPMediaItemPropertyArtist] = "\(settings.quranReciter.title) + Korean"
             } else {
-                info[MPMediaItemPropertyArtist] = mode.reciterLabel(for: settings.quranReciter)
+                info[MPMediaItemPropertyArtist] = mode.reciterLabel(for: settings.quranReciter, language: settings.language)
             }
             info[MPMediaItemPropertyAlbumTitle] = "Al Quran"
         }
@@ -165,10 +207,24 @@ final class AudioService: ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    /// Build 11 cold-audit fix (M-I9) — stamp every playback start, so
+    /// CurrentPlaybackIntent can tell a live position from one left over
+    /// days ago. The stamp used to exist only for Siri autoplay
+    /// (HomeScreen); in-app starts never wrote it, so "What am I
+    /// listening to?" answered a days-old position as if it were
+    /// playing. Same key/format as HomeScreen (Double seconds since
+    /// 1970); the surah/ayah go through markReading, which also clamps
+    /// the ayah to the surah's count.
+    private func stampPlaybackStart(surah: Int, ayah: Int) {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "last_played_at")
+        settings.markReading(surah: surah, ayah: ayah)
+    }
+
     // MARK: - Verse-sync playback (per-ayah audio)
 
     func playVerseSync(surah: Int, ayahs: [AyahItem], startAyah: Int, mode: RecitationMode) async {
         stop()
+        stampPlaybackStart(surah: surah, ayah: startAyah)
         // Build 8 — keep the screen on while playback is active when the
         // user asked for it in Settings; stop() below turns it off again.
         UIApplication.shared.isIdleTimerDisabled = settings.keepScreenOn
@@ -361,7 +417,18 @@ final class AudioService: ObservableObject {
     /// Verse-sync for reciters whose audio is one MP3 per surah (Afasy, Saud
     /// via Quran.com): seek to each ayah's timestamp and play just that span.
     private func playChapterSync(surah: Int, startAyah: Int) async {
-        guard !ayahs.isEmpty, startAyah <= ayahs.count else { return }
+        // Build 11 cold-audit fix (m-S5) — clear stale notification
+        // tokens like every other play path: without this, the previous
+        // playAyah's tokens stay registered until the next playAyah
+        // clears them.
+        removeNotificationObservers()
+        guard !ayahs.isEmpty, startAyah <= ayahs.count else {
+            // Build 11 cold-audit fix (M-S4) — an empty ayah list used
+            // to return silently, so a resume that restarts with no
+            // ayahs looked like a dead player bar. Say so.
+            audioError = "No ayahs to play"
+            return
+        }
         let generation = playbackGeneration + 1
         playbackGeneration = generation
         // Offline download (build 5): play the downloaded whole-surah
@@ -405,6 +472,15 @@ final class AudioService: ObservableObject {
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
                 guard let self else { return }
+                // Build 11 cold-audit fix (C6) — a stale status callback
+                // must not retry or cancel a newer clip: only the item
+                // this call installed, in the generation this call
+                // belongs to, may act. A ready signal counts only while
+                // the item is still the current one, or a late ready
+                // would cancel a legitimate retry chain for the next
+                // clip.
+                guard observed === item, generation == self.playbackGeneration,
+                      self.player?.currentItem === item else { return }
                 if observed.status == .failed {
                     self.handlePlaybackFailure(error: observed.error?.localizedDescription ?? "Audio failed to load", underlyingError: observed.error)
                 } else if observed.status == .readyToPlay {
@@ -431,16 +507,46 @@ final class AudioService: ObservableObject {
             let ayahEndSeconds = Double(timing.timestampToMs) / 1000.0
             var waitedPlaying: TimeInterval = 0
             let chapterCap = max(5.0, (ayahEndSeconds - ayahStartSeconds) / max(0.5, playbackSpeed) + 20)
-            while generation == playbackGeneration {
+            // Build 11 cold-audit fix (M-S8) — wall-clock stall cap.
+            // waitedPlaying only grows while the player reports
+            // .playing, so a clip stuck buffering (never playing,
+            // never failed) looped forever with no error. waitedStalled
+            // grows only while the player is neither playing nor paused
+            // (buffering/waiting) AND the position is not advancing; a
+            // pause resets it, so pausing mid-ayah can never trip the
+            // cap. Mirrors playIntroClip's caps (10 s to become ready,
+            // 60 s of playing).
+            var waitedStalled: TimeInterval = 0
+            var lastPosition: Double = -1
+            var stalled = false
+            while generation == playbackGeneration, !Task.isCancelled {
                 let position = player?.currentTime().seconds ?? 0
                 if position.isFinite, position >= ayahEndSeconds - 0.15 { break }
                 if player?.timeControlStatus == .playing {
                     waitedPlaying += 0.2
+                    waitedStalled = 0
                     if waitedPlaying > chapterCap { break }
+                } else if player?.timeControlStatus == .paused {
+                    waitedStalled = 0
+                } else if !position.isFinite || abs(position - lastPosition) < 0.05 {
+                    // Buffering/waiting with a frozen (or still unknown)
+                    // position: the clip is making no progress.
+                    waitedStalled += 0.2
+                    if waitedStalled > chapterCap + 30 {
+                        stalled = true
+                        break
+                    }
+                } else {
+                    waitedStalled = 0
                 }
+                lastPosition = position
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
             guard generation == playbackGeneration else { return }
+            if stalled {
+                handlePlaybackFailure(error: "Audio stalled while loading", underlyingError: nil)
+                return
+            }
             if mode == .bilingualVerseSync {
                 // Pause the chapter player while the translation plays on
                 // its own player, or the next ayah's Arabic overlaps it.
@@ -507,6 +613,15 @@ final class AudioService: ObservableObject {
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
                 guard let self else { return }
+                // Build 11 cold-audit fix (C6) — a stale status callback
+                // must not retry or cancel a newer clip: only the item
+                // this call installed, in the generation this call
+                // belongs to, and still the player's current item, may
+                // act. Without the identity check a late .failed retried
+                // the NEW ayah for the OLD item's failure, and a late
+                // .readyToPlay cancelled a legitimate retry chain.
+                guard observed === item, generation == self.playbackGeneration,
+                      self.player?.currentItem === item else { return }
                 if observed.status == .failed {
                     // Build 10 — a failed clip retries with backoff
                     // instead of stopping with an error.
@@ -615,7 +730,17 @@ final class AudioService: ObservableObject {
         // garble the text — e.g. reading Urdu ، as "comma" — which is
         // worse than silence; the caller advances to the next ayah.
         guard let voice = Self.preferredMaleVoice(for: language.speechCode)
-            ?? AVSpeechSynthesisVoice(language: language.speechCode) else { return }
+            ?? AVSpeechSynthesisVoice(language: language.speechCode) else {
+            // Build 11 cold-audit fix (m-S8) — the silent skip stays
+            // (speaking with the wrong voice would garble the text),
+            // but a translation-only run now says so once, instead of
+            // advancing through the whole surah with nothing audible.
+            if playingTranslationLanguage != nil, !translationNoVoiceErrorShown {
+                translationNoVoiceErrorShown = true
+                audioError = "No voice available for this translation"
+            }
+            return
+        }
         utterance.voice = voice
         // Build 8 — TTS tuning (one place, covers all TTS languages):
         // low/heavy pitch, slow and gentle, full volume. Volume 1.0 is
@@ -639,19 +764,49 @@ final class AudioService: ObservableObject {
         // touch the synthesizer); stopping the speech fires the delegate's
         // didCancel, which resumes the continuation below.
         let timeoutSeconds = max(30.0, Double(text.count) / 3.4 / max(0.5, min(2.0, playbackSpeed)))
+        // Build 11 cold-audit fix (M-S5) — serialise TTS. The synthesizer
+        // is shared and its delegate is a single weak slot, so a second
+        // speakTranslation used to overwrite the first call's delegate
+        // (its didFinish then resumed the WRONG continuation) and the
+        // first call's post-await `delegate = nil` could orphan the new
+        // utterance. Now: stop any in-flight utterance first (its own
+        // delegate's didCancel resumes its continuation promptly), give
+        // this call its own delegate retained in a set (never a single
+        // stored property), and clear the synthesizer delegate only if
+        // it is still the one this call installed. The timeout is
+        // generation-gated the same way, so a superseded timeout can
+        // never silence the utterance that replaced it.
+        speechSynthesizer.stopSpeaking(at: .immediate)
+        speechGeneration += 1
+        let mySpeechGeneration = speechGeneration
         let timeoutTask = Task {
             try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+            guard self.speechGeneration == mySpeechGeneration else { return }
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
+        // The delegate is created inside the continuation closure but
+        // must be reachable after the await for cleanup, so it is kept
+        // in this local (the closure runs synchronously, before the
+        // await suspends).
+        var callDelegate: SpeechFinishDelegate?
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let delegate = SpeechFinishDelegate { continuation.resume() }
+            callDelegate = delegate
+            self.activeSpeechDelegates.insert(delegate)
             self.speechDelegate = delegate
             speechSynthesizer.delegate = delegate
             speechSynthesizer.speak(utterance)
         }
         timeoutTask.cancel()
-        speechSynthesizer.delegate = nil
-        speechDelegate = nil
+        if let delegate = callDelegate {
+            activeSpeechDelegates.remove(delegate)
+            if speechSynthesizer.delegate === delegate {
+                speechSynthesizer.delegate = nil
+            }
+            if speechDelegate === delegate {
+                speechDelegate = nil
+            }
+        }
     }
 
     /// Build 7 — `generation` is the playbackGeneration captured by
@@ -774,7 +929,13 @@ final class AudioService: ObservableObject {
         // ready retries instead of stalling playback forever.
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 10_000_000_000)
+            // Build 11 cold-audit fix (M-S3) — the timeout must also
+            // check that this item is still the player's current item:
+            // a retry replaces the player (same generation, same ayah),
+            // and without the identity check the OLD item's timeout
+            // fired against the healthy retried clip and cut it off.
             guard generation == self.playbackGeneration, self.currentAyah == ayah,
+                  self.player?.currentItem === item,
                   item.status != .readyToPlay else { return }
             self.handlePlaybackFailure(error: "Korean audio failed to load", underlyingError: item.error)
         }
@@ -807,30 +968,61 @@ final class AudioService: ObservableObject {
         }
     }
 
+    /// Outcome of waiting for a separate (chapter-mode) clip.
+    /// Build 11 cold-audit fix (M-S9) — the old wait returned nothing
+    /// and treated "paused" as "finished", so a clip that failed
+    /// mid-stream was silently skipped with no fallback and no error.
+    private enum SeparatePlaybackOutcome {
+        /// The clip played to (or past) its end.
+        case finished
+        /// The clip's item failed, or it stalled past the deadline
+        /// without finishing — the caller must fall back / show the
+        /// error, as the seconds == 0 path already does.
+        case failed
+        /// Playback moved on (stop / next / previous bumped the
+        /// generation) — the caller must do nothing further.
+        case cancelled
+    }
+
     /// Wait for a separate (chapter-mode) clip to REALLY finish. A
     /// duration-based sleep ends early when the file streams slowly,
     /// and the chapter player then resumes over the still-playing clip
     /// — the overlap the tester reported on build 9. Poll the player's
     /// time and state instead; stop early if playback was stopped or
     /// the wait runs far past the clip's length.
-    private func waitForSeparatePlayer(_ separatePlayer: AVPlayer, seconds: Double, generation: Int) async {
+    private func waitForSeparatePlayer(_ separatePlayer: AVPlayer, seconds: Double, generation: Int) async -> SeparatePlaybackOutcome {
         let started = Date()
-        let deadline = started.addingTimeInterval(seconds + 20)
+        // Build 11 cold-audit fix (m-S6) — the deadline is wall-clock
+        // time, but the clip plays at playbackSpeed: at 0.5× a long
+        // clip needs twice as long, so scale by the speed (mirroring
+        // how chapterCap divides by speed).
+        let wallSeconds = seconds / max(0.5, playbackSpeed)
+        let deadline = started.addingTimeInterval(wallSeconds + 20)
         while Date() < deadline {
-            guard generation == playbackGeneration else { break }
-            // The player pauses itself at the end of the item (and on
-            // failure); ignore the first second, while playback is
-            // still starting up and the status is briefly .paused.
-            if separatePlayer.timeControlStatus == .paused,
-               Date().timeIntervalSince(started) > 1.0 { break }
+            guard generation == playbackGeneration else { return .cancelled }
+            // A failed item is a failure, however the player looks.
+            if separatePlayer.currentItem?.status == .failed { return .failed }
             // Backstop for a duration the file over-reports: once the
             // played time is a full second past the nominal length,
             // the clip is done even if the player hasn't paused yet.
             let played = CMTimeGetSeconds(separatePlayer.currentTime())
-            if played.isFinite, played >= seconds + 1.0 { break }
+            if played.isFinite, played >= seconds + 1.0 { return .finished }
+            // The player pauses itself at the end of the item; ignore
+            // the first second, while playback is still starting up
+            // and the status is briefly .paused. A pause mid-clip is
+            // NOT a finish — it is the user pausing (resume() restarts
+            // this same player), so keep waiting for it.
+            if separatePlayer.timeControlStatus == .paused,
+               Date().timeIntervalSince(started) > 1.0,
+               played.isFinite, played >= seconds - 0.5 { return .finished }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
-        separatePlayer.pause()
+        // Past the deadline: finished if the playhead reached the end,
+        // failed otherwise (stalled / failed without a status change).
+        if separatePlayer.currentItem?.status == .failed { return .failed }
+        let played = CMTimeGetSeconds(separatePlayer.currentTime())
+        if played.isFinite, played >= seconds - 0.5 { return .finished }
+        return .failed
     }
 
     /// Translation voice for chapter-audio mode. Uses its OWN player and
@@ -867,7 +1059,17 @@ final class AudioService: ObservableObject {
         let duration = try? await item.asset.load(.duration)
         let seconds = duration.map { CMTimeGetSeconds($0) } ?? 0
         if seconds.isFinite, seconds > 0 {
-            await waitForSeparatePlayer(translationPlayer, seconds: seconds, generation: generation)
+            // Build 11 cold-audit fix (M-S9) — a failed separate clip
+            // falls back to the device voice, exactly like the
+            // no-duration path below; a cancelled wait (stop/next)
+            // does nothing further.
+            let outcome = await waitForSeparatePlayer(translationPlayer, seconds: seconds, generation: generation)
+            translationPlayer.pause()
+            if activeSeparatePlayer === translationPlayer { activeSeparatePlayer = nil }
+            guard generation == playbackGeneration else { return }
+            if outcome == .failed {
+                await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
+            }
         } else {
             // No duration = the file did not load: read the translation
             // aloud instead of silently waiting 2 seconds.
@@ -876,8 +1078,6 @@ final class AudioService: ObservableObject {
             await speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
             return
         }
-        translationPlayer.pause()
-        activeSeparatePlayer = nil
     }
 
     /// Korean ayah audio for chapter-audio reciters (Afasy/Saud) in the
@@ -899,7 +1099,17 @@ final class AudioService: ObservableObject {
         let duration = try? await item.asset.load(.duration)
         let seconds = duration.map { CMTimeGetSeconds($0) } ?? 0
         if seconds.isFinite, seconds > 0 {
-            await waitForSeparatePlayer(koreanPlayer, seconds: seconds, generation: generation)
+            // Build 11 cold-audit fix (M-S9) — a failed separate clip
+            // shows the error, exactly like the no-duration path
+            // below, instead of being silently skipped; a cancelled
+            // wait (stop/next) does nothing further.
+            let outcome = await waitForSeparatePlayer(koreanPlayer, seconds: seconds, generation: generation)
+            koreanPlayer.pause()
+            if activeSeparatePlayer === koreanPlayer { activeSeparatePlayer = nil }
+            guard generation == playbackGeneration else { return }
+            if outcome == .failed {
+                audioError = "Korean audio failed to load"
+            }
         } else {
             // No duration = the file did not load: show the error and
             // move on instead of waiting on a dead file.
@@ -908,8 +1118,6 @@ final class AudioService: ObservableObject {
             activeSeparatePlayer = nil
             return
         }
-        koreanPlayer.pause()
-        activeSeparatePlayer = nil
     }
 
     // MARK: - One-shot translation playback (build 2)
@@ -921,6 +1129,7 @@ final class AudioService: ObservableObject {
     /// next ayah's, until the surah ends.
     func playTranslationOnly(surah: Int, ayahs: [AyahItem], ayah: Int, language: AppLanguage) async {
         stop()
+        stampPlaybackStart(surah: surah, ayah: ayah)
         self.ayahs = ayahs
         // Build 11 (B4) — do NOT change the recitation mode: forcing
         // .koreanVerseSync made a later Next / resume play Korean
@@ -1035,6 +1244,12 @@ final class AudioService: ObservableObject {
 
     private func playFullSurah(surah: Int, startAyah: Int) async {
         removeNotificationObservers()
+        // Build 11 cold-audit fix (C5) — the generation this call
+        // belongs to: the end-of-item handler below (and the per-part
+        // status observers) must ignore callbacks from before a Stop,
+        // or a stop tapped exactly as the last part ends resurrects
+        // playback.
+        let generation = playbackGeneration
         // Build 2 — the two full-surah modes were swapped:
         // "Saud + Korean" is the R2 file: Saud Al-Shuraim's Arabic +
         // Zubair's own Korean recording (2000). It is a DIFFERENT Saud
@@ -1055,8 +1270,21 @@ final class AudioService: ObservableObject {
             isLoading = false
             return
         }
+        // Build 11 cold-audit fix (m-S1) — KNOWN LIMITATION, kept
+        // deliberately: these are pre-mixed whole-surah recordings with
+        // NO per-ayah timings anywhere. The Saud file is Zubair's own
+        // 2000 recording (Saud + his Korean translation), which does
+        // NOT match Quran.com's Saud timings, and no timings exist for
+        // Waheed at all — so no timings can be built for these files
+        // and the start-ayah seek below can never fire. currentAyah is
+        // still set to startAyah so the highlight/scroll show the
+        // requested ayah, but the audio itself always starts at the
+        // file's beginning. seekToAyah (B11) has the same limitation.
         timings = []
         let items = urls.map { AVPlayerItem(url: $0) }
+        // Build 11 cold-audit fix (m-S7) — keep the parts so the seek
+        // slider can report the whole surah (see addTimeObserver).
+        fullSurahItems = items
         let firstItem = items[0]
         let lastItem = items[items.count - 1]
         // Build 11 (A1) — remove the old player's time observer BEFORE
@@ -1079,11 +1307,21 @@ final class AudioService: ObservableObject {
             fullSurahStatusObservations.append(partItem.observe(\.status, options: [.new]) { [weak self] observed, _ in
                 Task { @MainActor in
                     guard let self else { return }
+                    // Build 11 cold-audit fix (C6) — only the part this
+                    // observer was installed on, in this call's
+                    // generation, may act. A .failed from any queued
+                    // part is real (parts preload, so a later part can
+                    // fail before it plays); a .readyToPlay counts only
+                    // while that part is the one playing, or a late
+                    // ready would cancel a legitimate retry chain for
+                    // the next clip.
+                    guard observed === partItem, generation == self.playbackGeneration else { return }
                     if observed.status == .failed {
                         // Build 10 — a failed file retries with backoff
                         // instead of stopping with an error.
                         self.handlePlaybackFailure(error: observed.error?.localizedDescription ?? "Audio failed to load", underlyingError: observed.error)
-                    } else if observed.status == .readyToPlay {
+                    } else if observed.status == .readyToPlay,
+                              self.player?.currentItem === observed {
                         // The file loaded: a retry chain (if any) ends here.
                         self.cancelReconnect()
                     }
@@ -1104,7 +1342,9 @@ final class AudioService: ObservableObject {
         addTimeObserver()
         observeNotification(name: .AVPlayerItemDidPlayToEndTime, object: lastItem) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                // Build 11 cold-audit fix (C5) — a Task dispatched
+                // before a Stop must not restart playback after it.
+                guard let self, generation == self.playbackGeneration else { return }
                 // Full-surah modes are one file, so one ayah cannot repeat
                 // on its own: any repeat scope loops the whole surah file
                 // (for .oneAyah the file itself is the loop, counted the
@@ -1115,6 +1355,12 @@ final class AudioService: ObservableObject {
                     if self.settings.repeatTimes == 0 || loopsDone < self.settings.repeatTimes {
                         self.repeatLoopPlays = loopsDone
                         shouldLoop = true
+                    } else {
+                        // Build 11 cold-audit fix (m-S2) — the loop
+                        // count is spent: reset, like
+                        // shouldReplayCurrentAyah does on its false
+                        // return, so a later stretch starts fresh.
+                        self.repeatLoopPlays = 0
                     }
                 } else if self.settings.repeatScope != .off {
                     shouldLoop = self.shouldLoopStretch()
@@ -1147,6 +1393,26 @@ final class AudioService: ObservableObject {
                    duration.isFinite, duration > 0 {
                     self.currentDuration = duration
                 }
+                // Build 11 cold-audit fix (m-S7) — for a multi-part
+                // full-surah file the queue player's current item is
+                // only one part, so the slider above shows that part's
+                // position/duration, not the whole surah's. When every
+                // part's duration is known, report the whole surah
+                // instead: durations of the parts before the current
+                // one, plus the playhead inside the current part. A
+                // part whose duration is still unknown (not loaded
+                // yet) leaves the per-part values above in place.
+                if let queue = self.player as? AVQueuePlayer,
+                   !self.fullSurahItems.isEmpty,
+                   let current = queue.currentItem,
+                   let index = self.fullSurahItems.firstIndex(where: { $0 === current }) {
+                    let durations = self.fullSurahItems.map { $0.duration.seconds }
+                    if durations.allSatisfy({ $0.isFinite && $0 > 0 }),
+                       seconds.isFinite {
+                        self.currentDuration = durations.reduce(0, +)
+                        self.currentPosition = durations[..<index].reduce(0, +) + seconds
+                    }
+                }
                 guard !self.timings.isEmpty else { return }
                 let ms = Int64(CMTimeGetSeconds(time) * 1000)
                 if let t = self.timings.last(where: { $0.timestampFromMs <= ms }) {
@@ -1174,6 +1440,11 @@ final class AudioService: ObservableObject {
 
     func pause() {
         player?.pause()
+        // Build 11 cold-audit fix (M-S1) — in chapter mode the
+        // translation/Korean clip plays on the separate player, not
+        // the chapter player: pausing must silence it too, or it
+        // keeps playing while isPlaying reads false.
+        activeSeparatePlayer?.pause()
         speechSynthesizer.pauseSpeaking(at: .word)
         isPlaying = false
         // Build 11 (C15) — with nothing loaded there is no Now Playing
@@ -1190,14 +1461,46 @@ final class AudioService: ObservableObject {
         // last ayah when one is known; otherwise clear the stranded
         // surah so the bar's next tap starts from ayah 1.
         guard let player else {
-            if let surah = currentSurah, let ayah = currentAyah {
+            // Build 11 cold-audit fix (M-S4) — stop() clears ayahs /
+            // currentSurah / currentAyah, so the restart reads the
+            // snapshot stop() took instead (a translation run restarts
+            // as a translation run, not as Arabic). A live session with
+            // ayahs still loaded restarts from that, as before.
+            if let surah = currentSurah, let ayah = currentAyah, !ayahs.isEmpty {
                 let ayahs = self.ayahs
                 let mode = self.mode
                 Task { await playVerseSync(surah: surah, ayahs: ayahs, startAyah: ayah, mode: mode) }
+            } else if let session = lastSession {
+                if let language = session.translationLanguage {
+                    Task { await playTranslationOnly(surah: session.surah, ayahs: session.ayahs, ayah: session.ayah, language: language) }
+                } else {
+                    Task { await playVerseSync(surah: session.surah, ayahs: session.ayahs, startAyah: session.ayah, mode: session.mode) }
+                }
             } else {
                 currentSurah = nil
             }
             return
+        }
+        // Build 11 cold-audit fix (M-S1) — while a separate
+        // (translation/Korean) clip is active, resume IT and not the
+        // chapter player, or the chapter Arabic plays over the
+        // still-paused clip. A separate player whose clip already
+        // finished (or failed) is not resumed: it is dropped and the
+        // chapter player resumes as normal.
+        if let separate = activeSeparatePlayer {
+            let played = separate.currentTime().seconds
+            let total = separate.currentItem?.duration.seconds ?? 0
+            let finished = played.isFinite && total.isFinite && total > 0 && played >= total - 0.15
+            if separate.currentItem?.status != .failed, !finished {
+                separate.play()
+                separate.rate = Float(playbackSpeed)
+                isPlaying = true
+                if let surah = currentSurah {
+                    updateNowPlaying(surah: SurahCatalog.surah(number: surah), ayah: currentAyah)
+                }
+                return
+            }
+            activeSeparatePlayer = nil
         }
         speechSynthesizer.continueSpeaking()
         player.play()
@@ -1237,6 +1540,10 @@ final class AudioService: ObservableObject {
             repeatLoopPlays = loopsDone
             return true
         }
+        // Build 11 cold-audit fix (m-S2) — the loop count is spent:
+        // reset, like shouldReplayCurrentAyah does on its false
+        // return, so the next stretch starts fresh.
+        repeatLoopPlays = 0
         return false
     }
 
@@ -1297,6 +1604,13 @@ final class AudioService: ObservableObject {
     /// repeat count for the new ayah.
     func playNext() {
         cancelReconnect()
+        // Build 11 cold-audit fix (M-S7) — pause (and drop) the
+        // separate player at once, as stop() does: the old clip kept
+        // playing until the 200 ms poll noticed the generation change
+        // (or much longer, while the Separate function was still
+        // awaiting the clip's duration with no poll running).
+        activeSeparatePlayer?.pause()
+        activeSeparatePlayer = nil
         // Build 11 (B9) — stop the shared TTS voice, or it keeps
         // speaking over the new ayah. Build 11 (B10) — bump the
         // generation so a stale intro return cannot replay the start
@@ -1307,17 +1621,47 @@ final class AudioService: ObservableObject {
         guard currentSurah != nil, currentAyah != nil else { return }
         playbackGeneration += 1
         repeatAyahPlays = 0
+        // Build 11 cold-audit fix (m-S2) — a manual Next starts a new
+        // stretch, so its loop count starts fresh too.
+        repeatLoopPlays = 0
         advanceToNextAyah()
     }
 
     func playPrevious() {
         cancelReconnect()
+        // Build 11 cold-audit fix (M-S7) — same as playNext: silence
+        // the separate clip at once instead of waiting for the poll.
+        activeSeparatePlayer?.pause()
+        activeSeparatePlayer = nil
         // Build 11 (B9/B10) — same as playNext: silence TTS and bump
         // the generation so the stale intro cannot replay the start ayah.
+        // Build 11 cold-audit fix (M-S2) — the bump must happen BEFORE
+        // the ayah > 1 guard: stopping the TTS on ayah 1 fires the
+        // delegate's didCancel, which resumes speakTranslation's
+        // continuation, and with the generation unchanged that caller
+        // advanced FORWARD to ayah 2. The bump is gated on TTS actually
+        // speaking, so tapping Previous on ayah 1 while Arabic is
+        // playing still lets the ayah finish and advance normally.
+        let ttsSpeaking = speechSynthesizer.isSpeaking
         speechSynthesizer.stopSpeaking(at: .immediate)
-        guard let surah = currentSurah, let ayah = currentAyah, ayah > 1 else { return }
-        playbackGeneration += 1
+        if ttsSpeaking {
+            playbackGeneration += 1
+        }
+        guard let surah = currentSurah, let ayah = currentAyah, ayah > 1 else {
+            // Stayed on ayah 1 after stopping the translation voice:
+            // nothing is playing any more.
+            if ttsSpeaking { isPlaying = false }
+            return
+        }
+        // The generation was already bumped above when TTS was
+        // speaking; bump here only when it was not, so a stale intro
+        // still cannot replay the start ayah.
+        if !ttsSpeaking {
+            playbackGeneration += 1
+        }
         repeatAyahPlays = 0
+        // Build 11 cold-audit fix (m-S2) — same as playNext.
+        repeatLoopPlays = 0
         // Build 11 (B4) — a player-bar translation run stays in its language.
         if let language = playingTranslationLanguage {
             let voice = voiceForTranslation(language: language)
@@ -1345,8 +1689,13 @@ final class AudioService: ObservableObject {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         guard minutes > 0 else { return }
+        // Build 11 cold-audit fix (m-S3) — UInt64(minutes) *
+        // 60_000_000_000 traps on overflow for minutes past ~307M.
+        // The shipped UI only offers up to 60 minutes; clamp to 24 h
+        // so no input can ever trap.
+        let clampedMinutes = min(minutes, 24 * 60)
         sleepTimerTask = Task {
-            try? await Task.sleep(nanoseconds: UInt64(minutes) * 60_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(clampedMinutes) * 60_000_000_000)
             guard !Task.isCancelled else { return }
             self.sleepTimerTask = nil
             stop()
@@ -1377,8 +1726,72 @@ final class AudioService: ObservableObject {
             playNext()
             return
         }
+        // Build 11 cold-audit fix (m-S7) — the slider reports the whole
+        // surah for multi-part files, so a scrub must be able to land
+        // in another part, not just inside the current one.
+        if seekQueuePlayer(to: target) {
+            currentPosition = target
+            return
+        }
         Task { await player.seek(to: CMTime(seconds: target, preferredTimescale: 1000)) }
         currentPosition = target
+    }
+
+    /// Cross-part seek inside a multi-part full-surah queue player.
+    /// Returns true when the player is such a queue and the seek was
+    /// handled (same-part seeks stay a plain seek on the current item;
+    /// other parts rebuild the queue from the target part onward — the
+    /// items are the same instances, so the end-of-item notification
+    /// and the per-part status observations stay valid). Returns false
+    /// for any other player, or when a part duration is still unknown
+    /// (then seek(to:) falls back to the per-part seek above).
+    private func seekQueuePlayer(to target: Double) -> Bool {
+        // queue is a var (not a second let binding): it must be set to
+        // nil before the new queue is built, or the old queue stays
+        // alive in this scope and still owns the items.
+        var queue = player as? AVQueuePlayer
+        guard let current = queue?.currentItem,
+              let currentIndex = fullSurahItems.firstIndex(where: { $0 === current }),
+              !fullSurahItems.isEmpty else { return false }
+        let durations = fullSurahItems.map { $0.duration.seconds }
+        guard durations.allSatisfy({ $0.isFinite && $0 > 0 }) else { return false }
+        var partIndex = durations.count - 1
+        var offset = 0.0
+        var acc: Double = 0
+        var found = false
+        for (i, d) in durations.enumerated() {
+            if target < acc + d { partIndex = i; offset = target - acc; found = true; break }
+            acc += d
+        }
+        if !found {
+            // Target is exactly the total duration: the loop above never
+            // breaks, so seek to the END of the last part, not its start.
+            offset = durations[partIndex]
+        }
+        if partIndex == currentIndex {
+            guard let currentQueue = queue else { return false }
+            Task { await currentQueue.seek(to: CMTime(seconds: offset, preferredTimescale: 1000)) }
+            return true
+        }
+        // A new queue must be built from the target part: an item can
+        // belong to only one player, so drop the old queue first (its
+        // time observer goes with it, per the build-11 A1 discipline).
+        let wasPlaying = isPlaying
+        queue = nil
+        removeTimeObserver()
+        player = nil
+        let newQueue = AVQueuePlayer(items: Array(fullSurahItems[partIndex...]))
+        player = newQueue
+        newQueue.defaultRate = Float(playbackSpeed)
+        addTimeObserver()
+        Task {
+            await newQueue.seek(to: CMTime(seconds: offset, preferredTimescale: 1000))
+            if wasPlaying {
+                newQueue.play()
+                newQueue.rate = Float(playbackSpeed)
+            }
+        }
+        return true
     }
 
     // MARK: - Auto-reconnect (build 10)
@@ -1397,7 +1810,17 @@ final class AudioService: ObservableObject {
         var current = error
         while let nsError = current as NSError? {
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorBadServerResponse { return true }
-            if nsError.code == 404 || nsError.code == 403 || nsError.code == 410 { return true }
+            // Build 11 cold-audit fix (m-S4) — a bare 404/403/410 code
+            // is only an HTTP status in an HTTP / URL-loading domain.
+            // The old check matched those codes in ANY domain, so an
+            // unrelated error that happened to carry one of them (e.g.
+            // an AVFoundation or audio-session code) skipped all 10
+            // retries. The chain this code actually sees is
+            // AVFoundation (-11800) wrapping NSURLErrorDomain, so
+            // NSURLErrorDomain (and any domain whose name says HTTP)
+            // is the whole set that can carry an HTTP status here.
+            if (nsError.domain == NSURLErrorDomain || nsError.domain.contains("HTTP")),
+               nsError.code == 404 || nsError.code == 403 || nsError.code == 410 { return true }
             guard let next = nsError.userInfo[NSUnderlyingErrorKey] as? Error else { return false }
             current = next
         }
@@ -1419,6 +1842,11 @@ final class AudioService: ObservableObject {
         // observer and the failed-to-end notification can fire for one
         // bad item) — do not count it twice.
         guard reconnectTask == nil else { return }
+        // Build 11 cold-audit fix (M-S6) — the retry that was in flight
+        // has just failed again (or its item reported ready and this is
+        // a new failure): it is no longer in flight, so a fresh chain
+        // may start.
+        isRetrying = false
         if Self.isPermanentPlaybackError(underlyingError) {
             cancelReconnect()
             isPlaying = false
@@ -1453,10 +1881,19 @@ final class AudioService: ObservableObject {
     /// previous / stop while the backoff slept).
     private func retryCurrentAyah(surah: Int, ayah: Int) async {
         reconnectTask = nil
+        // Build 11 cold-audit fix (M-S6) — two triggers (the backoff
+        // task and a network path update) can both reach here for the
+        // same ayah and start two players in quick succession.
+        // isReconnecting is cleared when the retry STARTS, not only
+        // when an item reports ready, so a second trigger sees no
+        // pending chain and returns early.
+        guard !isRetrying else { return }
         guard isReconnecting, currentSurah == surah, currentAyah == ayah else {
             cancelReconnect()
             return
         }
+        isRetrying = true
+        isReconnecting = false
         audioError = nil
         if mode.isFullSurahStreaming {
             await playFullSurah(surah: surah, startAyah: ayah)
@@ -1475,6 +1912,9 @@ final class AudioService: ObservableObject {
         reconnectTask = nil
         reconnectAttempt = 0
         isReconnecting = false
+        // Build 11 cold-audit fix (M-S6) — no retry is in flight any
+        // more, so a later failure may start a fresh chain.
+        isRetrying = false
     }
 
     /// Retry at once when the network comes back, instead of waiting
@@ -1522,10 +1962,21 @@ final class AudioService: ObservableObject {
     func stop() {
         playbackGeneration += 1
         cancelReconnect()
+        // Build 11 cold-audit fix (M-S4) — snapshot the session BEFORE
+        // clearing it, so resume() can restart the same surah/ayah/mode
+        // (or translation run) after a real stop. Only when a session
+        // is actually loaded: playVerseSync/playTranslationOnly call
+        // stop() first, and an empty snapshot must not overwrite the
+        // previous session's.
+        if let surah = currentSurah, let ayah = currentAyah {
+            lastSession = LastSession(surah: surah, ayah: ayah, ayahs: ayahs, mode: mode, translationLanguage: playingTranslationLanguage)
+        }
         // Build 11 (B14) — the sleep timer is NOT cancelled here: it
         // survives a new playback and fires on its own schedule.
         repeatAyahPlays = 0
         repeatLoopPlays = 0
+        translationNoVoiceErrorShown = false
+        fullSurahItems = []
         statusObservation?.invalidate()
         statusObservation = nil
         translationStatusObservation?.invalidate()

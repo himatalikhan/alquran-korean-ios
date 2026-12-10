@@ -49,6 +49,11 @@ CarPlay is EXCLUDED (no Apple approval yet).
 - Version bump to 1.0 (8) — happens ONCE at packaging (Info.plist,
   .xcodeproj, SettingsScreen "1.0 (8)"); those files are NOT in
   build8/, fetch them from GitHub main at packaging time.
+  CORRECTION 2026-12-10 (cold-audit fix m-T5): this is now false for
+  Info.plist — it IS in build8/ and already at CFBundleVersion 11 /
+  1.0 (build 11, see the section at the end of this file). Only the
+  .xcodeproj still lives outside build8/ (Info.plist and
+  SettingsScreen.swift are both in build8/).
 - Final verification per file (diff review in full, braces, exhaustive
   switches), final zip + README, GitHub upload by him, Codemagic run.
   Do NOT claim the build passes until Codemagic goes green.
@@ -87,3 +92,12 @@ REQUIRED FOLLOW-UP — Sepia theme breaks compilation until one line lands in Al
 - pbxproj taken from GitHub main (it already references all 16 Swift files); only the 4 version numbers changed.
 - NOT compiled — no Swift compiler on the VM. Do NOT claim the build passes until Codemagic goes green after his GitHub upload.
 - Next: he uploads the zip to GitHub via web, runs Codemagic ios-testflight, then a real-iPhone tester checks it. Per his 2026-12-09 decision: build 10 → TestFlight tester → App Store launch (the 2026-12-04 launch hold is lifted). Store listing still needs screenshots, privacy-policy URL, support URL, description, App Privacy, age rating.
+
+## Build 11 — current Info.plist state (recorded 2026-12-10, cold-audit fix m-T5)
+- The "DONE — packaged build 10" section above (version 1.0 (10)) is now
+  superseded for the Info.plist state: the Info.plist in build8/ is
+  version 1.0 (11) — CFBundleShortVersionString 1.0, CFBundleVersion 11
+  (verified from the file itself). Build 11, not build 10, is the
+  current version in build8/. The build-10 claims in that section
+  (reciters, Sepia, seek, precache, reconnect) are NOT re-verified
+  here — they are not checkable from Info.plist.

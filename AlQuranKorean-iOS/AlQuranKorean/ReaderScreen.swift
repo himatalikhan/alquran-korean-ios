@@ -29,6 +29,12 @@ struct ReaderScreen: View {
     /// readerMenuPanel) that stays open until a tap outside it.
     @State private var showReaderMenu = false
     @State private var highlightedAyah: Int?
+    /// Build 11 cold audit (M-R3) — the last ayah that played, kept across
+    /// Stop / end-of-surah: the player-bar Play button resumes from here
+    /// instead of restarting at ayah 1. Unlike highlightedAyah it is NOT
+    /// cleared when playback stops (M-R1 clears only the highlight, so a
+    /// stopped ayah no longer looks as if it is still playing).
+    @State private var lastPlayedAyah: Int?
     @State private var isFullScreen = false
     @State private var shareAyah: AyahItem?
     /// Build 2 — transient player-bar visibility: the bar auto-hides 4 s
@@ -51,6 +57,14 @@ struct ReaderScreen: View {
     /// stop/restart, which is what drew the ayah cards on top of each
     /// other. Keeping the Task lets each new scroll cancel the last one.
     @State private var scrollTask: Task<Void, Never>?
+    /// Build 11 cold audit (C4) — load generation: the language, English-
+    /// edition and Korean-edition tasks plus the Retry button can all run
+    /// load() concurrently, and cancelling a .task does not stop its
+    /// in-flight fetch from assigning. Each load() bumps this counter and
+    /// captures it; after every await the load bails out if a newer load
+    /// started (or the task was cancelled), so a stale fetch can never
+    /// overwrite a newer surah, transliteration or word list.
+    @State private var loadGeneration = 0
     /// Build 8 — Siri autoplay bookkeeping: autoplay must fire once
     /// (load() re-runs on a language change); siriSavedReciter holds
     /// the Settings reciter while a Siri reciter override is in force,
@@ -84,7 +98,12 @@ struct ReaderScreen: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if settings.displayMode == .mushaf {
-                MushafView(surah: surah, ayahs: ayahs, isFullScreen: $isFullScreen) { ayah in
+                // Build 11 cold audit (M-R2): MushafView opens on the
+                // page containing the clamped start ayah (jumpToStartAyah)
+                // — audio starts from the same ayah (load()'s autoplay /
+                // startPlayback), and the page follows once playback's
+                // auto-scroll moves it (only when auto-scroll is on).
+                MushafView(surah: surah, ayahs: ayahs, startAyah: clampedStartAyah, isFullScreen: $isFullScreen) { ayah in
                     Task { await startPlayback(from: ayah) }
                 }
             } else {
@@ -127,16 +146,29 @@ struct ReaderScreen: View {
                     .onChange(of: ayahs.count) { _, _ in
                         // First load: jump to the ayah playback starts from
                         // (e.g. Continue reading) instead of the top.
-                        if startAyah > 1 {
-                            scrollTask?.cancel()
-                            scrollTask = Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 120_000_000)
-                                guard !Task.isCancelled else { return }
-                                withAnimation { proxy.scrollTo(startAyah, anchor: .top) }
-                            }
+                        // Build 11 cold audit (M-R2): the target is
+                        // clamped to the loaded surah — an out-of-range
+                        // saved ayah used to scrollTo() a row that does
+                        // not exist (a silent no-op at the top).
+                        if clampedStartAyah > 1 {
+                            scrollToStartAyah(proxy)
                         }
                     }
+                    // Build 11 cold audit (m-H5): a new startAyah on the
+                    // already-open reader (same-surah Siri request) jumps
+                    // to that ayah without re-navigation — once the caller
+                    // passes a live value instead of re-pushing. Today no
+                    // caller changes it after navigation, so this never
+                    // fires yet; it is the ReaderScreen half of the fix
+                    // (HomeScreen must stop the nil-reset re-push).
+                    .onChange(of: startAyah) { _, _ in
+                        scrollToStartAyah(proxy)
+                    }
                     .onChange(of: audio.currentAyah) { _, newValue in
+                        // Build 11 cold audit (M-R3): remember the last
+                        // ayah that played even when auto-scroll is off,
+                        // so the player-bar Play button can resume here.
+                        if let newValue { lastPlayedAyah = newValue }
                         guard settings.autoScrollOnAudioSync, let newValue else { return }
                         highlightedAyah = newValue
                         scrollTask?.cancel()
@@ -173,8 +205,9 @@ struct ReaderScreen: View {
         // reload came from load() blanking on every re-run, and fix 5
         // item (3) already stopped that (load() only blanks on the
         // FIRST load; a re-fetch keeps the ayahs on screen). The only
-        // load() triggers are .task(id: settings.language) and
-        // .task(id: settings.englishEdition) below: neither changes
+        // load() triggers are .task(id: settings.language),
+        // .task(id: settings.englishEdition) and .task(id:
+        // settings.koreanEdition) below: none of them changes
         // when isFullScreen flips, so hiding the tab bar cannot
         // re-run load(), and the ScrollView keeps its identity (the
         // player bar lives in .safeAreaInset, per the build-7 fix),
@@ -267,6 +300,17 @@ struct ReaderScreen: View {
                 translationFontSize: translationFontSizeForSharing
             ) {
                 ShareSheet(activityItems: [image])
+            } else {
+                // M-R6 cold audit — a failed render used to open an empty
+                // sheet with no explanation. PROVISIONAL wording: needs
+                // native review like the other inline drafts in this file.
+                VStack(spacing: 16) {
+                    Text(shareImageFailedText)
+                        .multilineTextAlignment(.center)
+                    Button(settings.language.doneLabel) { shareAyah = nil }
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding()
             }
         }
         .sheet(item: $tafsirAyah) { ayah in
@@ -282,7 +326,8 @@ struct ReaderScreen: View {
         .sheet(item: $footnoteNote) { note in
             FootnoteSheetView(
                 note: note,
-                title: "Footnote \(note.number)",
+                title: footnoteTitle(for: note.number),
+                emptyText: footnoteUnavailableText,
                 doneLabel: settings.language.doneLabel
             )
         }
@@ -304,6 +349,12 @@ struct ReaderScreen: View {
         // first-load guard, so the reader keeps its text on screen while
         // refetching.
         .task(id: settings.englishEdition) { await load() }
+        // Build 11 cold audit (C3) — a new Korean edition applies on the
+        // open surah too, not only on the next surah opened: the English
+        // edition already had this task, the Korean one was missing, so
+        // picking another Korean edition in Reader Settings changed
+        // nothing until the language was switched or the surah reopened.
+        .task(id: settings.koreanEdition) { await load() }
         .task(id: barTimerToken) {
             // Auto-hide the player bar 4 s after it appears or after the
             // last interaction with it. Tapping anywhere on the screen (or
@@ -313,7 +364,16 @@ struct ReaderScreen: View {
             if !Task.isCancelled { barAutoHidden = true }
         }
         .onChange(of: audio.isPlaying) { _, playing in
-            if playing { showPlayerBar() }
+            if playing {
+                showPlayerBar()
+            } else if audio.currentAyah == nil {
+                // Build 11 cold audit (M-R1): playback stopped with no
+                // current ayah — the last ayah must not keep its
+                // highlight shade as if it were still playing.
+                // (Paused mid-ayah keeps currentAyah, so its highlight
+                // correctly stays.)
+                highlightedAyah = nil
+            }
         }
         .onChange(of: audio.currentSurah) { _, surah in
             if surah != nil {
@@ -323,6 +383,10 @@ struct ReaderScreen: View {
                 // end of the surah): restore the Settings reciter that a
                 // Siri "with Abdul Basit" request temporarily replaced.
                 restoreSiriReciterIfAny()
+                // Build 11 cold audit (M-R1): clear the highlight too —
+                // nothing is playing any more. lastPlayedAyah is kept
+                // (see M-R3) so Play can still resume where it stopped.
+                highlightedAyah = nil
             }
         }
         .onChange(of: isFullScreen) { _, _ in restartBarTimer() }
@@ -330,7 +394,7 @@ struct ReaderScreen: View {
             if !hidden { showPlayerBar() }
         }
         .onChange(of: settings.showTransliteration) { _, on in
-            if on { Task { await loadTransliterationIfNeeded() } }
+            if on { Task { await loadTransliterationIfNeeded(generation: loadGeneration) } }
         }
         // Build 8 (C) — keep the screen on while reading when the main
         // Settings toggle is on; cleared on leaving the reader.
@@ -360,6 +424,35 @@ struct ReaderScreen: View {
     /// Restart the auto-hide timer (call on any interaction with the bar).
     private func restartBarTimer() {
         if isPlayerBarVisible { barTimerToken += 1 }
+    }
+
+    /// Build 11 cold audit (M-R2) — startAyah clamped to the loaded
+    /// surah (1 while nothing is loaded yet).
+    private var clampedStartAyah: Int {
+        guard !ayahs.isEmpty else { return 1 }
+        return min(max(startAyah, 1), ayahs.count)
+    }
+
+    /// Build 11 cold audit (M-R2 / m-H5) — jump to the clamped start
+    /// ayah after a short delay, cancelling any earlier pending scroll
+    /// so rapid changes do not race each other (or the user's drag).
+    private func scrollToStartAyah(_ proxy: ScrollViewProxy) {
+        let target = clampedStartAyah
+        scrollTask?.cancel()
+        scrollTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation { proxy.scrollTo(target, anchor: .top) }
+            // X1 — on long surahs a single scrollTo can land off-target
+            // when the target is far down: LazyVStack estimates
+            // unmeasured row heights above it. A second, non-animated
+            // scroll once the rows are measured lands exactly.
+            if target > 50 {
+                try? await Task.sleep(nanoseconds: 130_000_000)
+                guard !Task.isCancelled else { return }
+                proxy.scrollTo(target, anchor: .top)
+            }
+        }
     }
 
     // MARK: - Build 8 — flat ••• menu
@@ -423,6 +516,12 @@ struct ReaderScreen: View {
                 ) { settings.displayMode = mode }
             }
         }
+        // Build 11 cold audit (m-R5) — known behaviour, by design: changing
+        // the recitation mode or translation voice while audio is playing
+        // applies to the NEXT playback. startPlayback captures the mode /
+        // voice once when it starts; nothing re-applies a mid-playback
+        // change to the running clip, and restarting playback silently
+        // under the user would be worse than waiting for the next play.
         Section(settings.language.recitationSection) {
             ForEach(settings.language.availableRecitationModes) { mode in
                 checkmarkRow(
@@ -570,6 +669,13 @@ struct ReaderScreen: View {
         // Now a re-fetch keeps the loaded ayahs on screen and only
         // swaps in the new ones when they arrive; an error on a
         // re-fetch keeps the old text instead of the error screen.
+        // Build 11 cold audit (C4): capture the load generation up
+        // front; a stale load bails out after its fetch instead of
+        // overwriting the newer surah. The bail-out deliberately does
+        // NOT clear isLoading — the newer load that bumped the
+        // generation is the one that finishes and clears it.
+        loadGeneration += 1
+        let generation = loadGeneration
         let firstLoad = ayahs.isEmpty
         if firstLoad { isLoading = true }
         if firstLoad { loadError = nil }
@@ -578,14 +684,24 @@ struct ReaderScreen: View {
         transliteration = [:]
         wordByWord = [:]
         do {
-            ayahs = try await QuranApiService.shared.fetchSurah(
+            let fetched = try await QuranApiService.shared.fetchSurah(
                 surahNumber: surah.number,
                 edition: settings.koreanEdition,
                 language: settings.language,
                 englishEdition: settings.englishEdition
             )
-            await loadTransliterationIfNeeded()
-            await loadWordByWordIfNeeded()
+            guard generation == loadGeneration, !Task.isCancelled else { return }
+            // Build 11 cold audit (M-R6 / m-R6): a successful fetch that
+            // returns zero ayahs is a load error on first load, not a
+            // blank reader with no message. On a re-fetch the old text
+            // stays (the catch below only sets loadError on first load).
+            guard !fetched.isEmpty else {
+                throw QuranApiError.decoding("no ayahs returned for surah \(surah.number)")
+            }
+            ayahs = fetched
+            await loadTransliterationIfNeeded(generation: generation)
+            await loadWordByWordIfNeeded(generation: generation)
+            guard generation == loadGeneration, !Task.isCancelled else { return }
         } catch {
             if firstLoad { loadError = error.localizedDescription }
         }
@@ -595,7 +711,9 @@ struct ReaderScreen: View {
         // still autoplays; a language-change reload never replays it.
         if autoplay && !siriAutoplayDone && !ayahs.isEmpty {
             siriAutoplayDone = true
-            let start = startAyah
+            // Build 11 cold audit (M-R2): clamped like every other
+            // start-ayah path (startPlayback clamps again as well).
+            let start = clampedStartAyah
             Task { await startPlayback(from: start, siriOverride: true) }
         }
         if firstLoad { isLoading = false }
@@ -615,16 +733,24 @@ struct ReaderScreen: View {
     /// toggle is on. Best-effort: a failure just leaves the line hidden.
     /// Build 8 (D2) — English only: Korean/Spanish/Hindi/Bengali use the
     /// generated line now, so fetching Roman for them would be wasted.
-    private func loadTransliterationIfNeeded() async {
+    /// Build 11 cold audit (C4): `generation` is the load that asked for
+    /// this fetch — a stale fetch never assigns (see load()).
+    private func loadTransliterationIfNeeded(generation: Int) async {
         guard settings.showTransliteration, settings.language == .english, transliteration.isEmpty else { return }
-        transliteration = (try? await QuranApiService.shared.fetchTransliteration(surahNumber: surah.number)) ?? [:]
+        let fetched = (try? await QuranApiService.shared.fetchTransliteration(surahNumber: surah.number)) ?? [:]
+        guard generation == loadGeneration, !Task.isCancelled else { return }
+        transliteration = fetched
     }
 
     /// Fetch word meanings for this surah once, when the language offers
     /// word-by-word. Best-effort, like transliteration.
-    private func loadWordByWordIfNeeded() async {
+    /// Build 11 cold audit (C4): `generation` is the load that asked for
+    /// this fetch — a stale fetch never assigns (see load()).
+    private func loadWordByWordIfNeeded(generation: Int) async {
         guard wordByWordAvailable, wordByWord.isEmpty else { return }
-        wordByWord = (try? await QuranApiService.shared.fetchWordByWord(surahNumber: surah.number, language: settings.language)) ?? [:]
+        let fetched = (try? await QuranApiService.shared.fetchWordByWord(surahNumber: surah.number, language: settings.language)) ?? [:]
+        guard generation == loadGeneration, !Task.isCancelled else { return }
+        wordByWord = fetched
     }
 
     /// Build 5 — offline download of this surah for the current reciter.
@@ -723,6 +849,45 @@ struct ReaderScreen: View {
         }
     }
 
+    /// Footnote sheet title (D1) — localised like the tafsir title.
+    /// Build 11 cold audit (m-R1): was hard-coded English.
+    private func footnoteTitle(for number: Int) -> String {
+        switch settings.language {
+        case .korean: return "각주 \(number)"
+        case .urdu: return "حاشیہ \(number)"
+        case .english: return "Footnote \(number)"
+        case .hindi: return "फ़ुटनोट \(number)"
+        case .spanish: return "Nota al pie \(number)"
+        case .bengali: return "পাদটীকা \(number)"
+        }
+    }
+
+    /// Footnote empty state (D1) — localised like the tafsir empty text.
+    /// Build 11 cold audit (m-R1): was hard-coded English.
+    private var footnoteUnavailableText: String {
+        switch settings.language {
+        case .korean: return "각주를 볼 수 없습니다"
+        case .urdu: return "حاشیہ دستیاب نہیں ہے"
+        case .english: return "Footnote unavailable"
+        case .hindi: return "फ़ुटनोट उपलब्ध नहीं है"
+        case .spanish: return "Nota al pie no disponible"
+        case .bengali: return "পাদটীকা পাওয়া যায়নি"
+        }
+    }
+
+    /// Share-image failure text (M-R6 cold audit). PROVISIONAL wording:
+    /// needs native review like the other inline drafts in this file.
+    private var shareImageFailedText: String {
+        switch settings.language {
+        case .korean: return "공유 이미지를 만들 수 없습니다"
+        case .urdu: return "شیئر کی تصویر بنائی نہیں جا سکی"
+        case .english: return "Could not create the share image"
+        case .hindi: return "शेयर की छवि नहीं बनाई जा सकी"
+        case .spanish: return "No se pudo crear la imagen para compartir"
+        case .bengali: return "শেয়ারের ছবি তৈরি করা যায়নি"
+        }
+    }
+
     /// Word-by-word hint (D8), shown at the top of the word sheet.
     private var wordByWordHint: String {
         switch settings.language {
@@ -747,10 +912,18 @@ struct ReaderScreen: View {
     }
 
     private func startPlayback(from ayah: Int, siriOverride: Bool = false) async {
+        // Build 11 cold audit (M-R2): clamp the requested ayah to the
+        // loaded surah before highlighting or playing it — a stale or
+        // out-of-range start ayah (e.g. from Continue reading / Siri)
+        // used to reach AudioService unchecked.
+        let ayah = ayahs.isEmpty ? ayah : min(max(ayah, 1), ayahs.count)
         // Build 7 — highlight the tapped ayah BEFORE the intro plays, so
         // the reader is anchored to it from the first moment, not only
         // after the basmala finishes.
         highlightedAyah = ayah
+        // Build 11 cold audit (M-R3): remember where playback started,
+        // so the player-bar Play button can resume here after Stop.
+        lastPlayedAyah = ayah
         showPlayerBar()
         // Build 8 — Siri overrides apply to the Siri playback only.
         // A manual tap first restores any Siri reciter that is still in
@@ -831,7 +1004,14 @@ struct ReaderScreen: View {
                             if seekDraft == nil { seekDraft = audio.currentPosition }
                         } else if let draft = seekDraft {
                             seekDraft = nil
-                            audio.seek(to: draft)
+                            // Build 11 cold audit (M-R4): clamp the draft
+                            // to the CURRENT clip's duration — a draft
+                            // captured before a track change could exceed
+                            // it. AudioService.seek(to:) clamps too
+                            // (verified: min(max(seconds, 0),
+                            // currentDuration)); this is the second,
+                            // commit-time check.
+                            audio.seek(to: min(max(draft, 0), audio.currentDuration))
                         }
                         restartBarTimer()
                     }
@@ -853,7 +1033,11 @@ struct ReaderScreen: View {
                 }
                 Button {
                     if audio.currentSurah == nil {
-                        Task { await startPlayback(from: 1) }
+                        // Build 11 cold audit (M-R3): resume where
+                        // playback stopped instead of restarting at ayah
+                        // 1 — lastPlayedAyah survives Stop (M-R1 clears
+                        // only the highlight). startPlayback clamps it.
+                        Task { await startPlayback(from: lastPlayedAyah ?? 1) }
                     } else {
                         audio.togglePlayPause()
                     }
@@ -881,13 +1065,13 @@ struct ReaderScreen: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                     if audio.currentAyah != nil {
-                        Text(settings.recitationMode.reciterLabel(for: settings.quranReciter))
+                        Text(settings.recitationMode.reciterLabel(for: settings.quranReciter, language: settings.language))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     } else {
-                        Text(settings.recitationMode.reciterLabel(for: settings.quranReciter))
+                        Text(settings.recitationMode.reciterLabel(for: settings.quranReciter, language: settings.language))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -922,10 +1106,16 @@ struct ReaderScreen: View {
                     Image(systemName: "speaker.wave.2.fill")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    ForEach(AppLanguage.allCases, id: \.self) { language in
-                        barTranslationButton(language, item: item)
+                    // M-R5 cold audit — six language buttons in a plain
+                    // HStack overflow on narrow phones; the buttons scroll
+                    // horizontally instead, speaker icon stays visible.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(AppLanguage.allCases, id: \.self) { language in
+                                barTranslationButton(language, item: item)
+                            }
+                        }
                     }
-                    Spacer()
                 }
                 .padding(.horizontal)
                 .padding(.bottom, 6)
@@ -1052,11 +1242,14 @@ private struct TafsirSheetView: View {
 
 /// Footnote popup, mirroring TafsirSheetView: the text is fetched on tap
 /// via Quran.com /v4/foot_notes/{id}. A failed fetch shows the same
-/// centred secondary empty state as the tafsir sheet ("Footnote
-/// unavailable" — no label-table string exists for it yet).
+/// centred secondary empty state as the tafsir sheet (localised
+/// emptyText — build 11 cold audit m-R1; no label-table string exists
+/// for it yet, so the wording is drafted inline like the other labels
+/// in this file).
 private struct FootnoteSheetView: View {
     let note: Footnote
     let title: String
+    let emptyText: String
     let doneLabel: String
 
     @State private var footnoteText: String?
@@ -1073,7 +1266,7 @@ private struct FootnoteSheetView: View {
                         .multilineTextAlignment(.leading)
                         .padding()
                 } else {
-                    Text("Footnote unavailable")
+                    Text(emptyText)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding()
@@ -1265,7 +1458,7 @@ struct AyahCard: View {
                 Text(ayah.arabicUthmani) + medallionText
             }
         }
-        .font(.custom("Amiri", size: settings.arabicFontSize))
+        .font(.custom("Amiri", size: arabicFontSizeForDisplay))
         .foregroundStyle(settings.themeMode.textColor)
         .multilineTextAlignment(.trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1282,7 +1475,12 @@ struct AyahCard: View {
             // (testers saw the surah blank and restart at ayah 1).
             // Now it does nothing; fullscreen stays on the
             // toolbar button.
-            if let onWordTap { onWordTap() }
+            // Build 11 cold audit (m-R2): no word-by-word sheet in
+            // fullscreen either — fullscreen is Quran + translation
+            // ONLY, and the per-ayah action row is already hidden
+            // there; the Arabic tap was the remaining way a sheet
+            // could open over it.
+            if !isFullScreen, let onWordTap { onWordTap() }
         }
     }
 
@@ -1366,10 +1564,28 @@ struct AyahCard: View {
     private static let goldMarks: Set<Character> = ["ّ", "ٓ", "ٰ", "ٖ", "ٗ"]
     private static let emeraldMarks: Set<Character> = ["ْ"]
 
+    /// Build 11 cold audit (m-R4) — Arabic size actually used on screen:
+    /// in side-by-side the two columns are ~180 pt each on a portrait
+    /// iPhone, so Arabic at the 40 pt slider maximum is very cramped
+    /// there. Cap it at 26 pt in side-by-side (stacked modes keep the
+    /// full slider range); there is no width threshold in this view to
+    /// key a layout switch on, so the cap is the narrow-screen guard.
+    private var arabicFontSizeForDisplay: Double {
+        settings.displayMode == .sideBySide ? min(settings.arabicFontSize, 26) : settings.arabicFontSize
+    }
+
     /// Build 8 — medallion size: ~70% of the old header number badge
     /// (~28 pt), so it stays small and delicate at any Arabic size.
+    /// Build 11 cold audit (m-R3): in translation-only mode the medallion
+    /// follows the translation text, so it is sized from the translation
+    /// font there — an Arabic-sized badge beside small translation text
+    /// was oversized. In side-by-side it follows the capped Arabic size.
     private var medallionDiameter: CGFloat {
-        CGFloat(settings.arabicFontSize) * 0.72
+        if settings.displayMode == .translationOnly {
+            CGFloat(translationFontSize) * 0.72
+        } else {
+            CGFloat(arabicFontSizeForDisplay) * 0.72
+        }
     }
 
     /// Build 11 (C4) — rendered medallions are cached by number +

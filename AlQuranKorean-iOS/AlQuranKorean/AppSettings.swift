@@ -175,6 +175,10 @@ final class AppSettings: ObservableObject {
             // language in-app, language's didSet saves it and this
             // branch never runs again, so the saved choice stays.
             language = AppLanguage.fromPreferredLanguages(Locale.preferredLanguages)
+            // m-A1 — persist the first-launch choice: didSet does not
+            // run inside init, so without this the app would follow a
+            // later device-language change until the user picks in-app.
+            defaults.set(language.rawValue, forKey: "app_language")
         }
         // Build 10 — one-time language prompt after an update: phones
         // that already had a language saved get asked once which of
@@ -216,12 +220,17 @@ final class AppSettings: ObservableObject {
         if defaults.object(forKey: "hide_player_bar") != nil { hidePlayerBar = defaults.bool(forKey: "hide_player_bar") }
         if defaults.object(forKey: "keep_screen_on") != nil { keepScreenOn = defaults.bool(forKey: "keep_screen_on") }
         if let raw = defaults.string(forKey: "repeat_scope"), let s = RepeatScope(rawValue: raw) { repeatScope = s }
-        if defaults.object(forKey: "repeat_times") != nil { repeatTimes = max(0, defaults.integer(forKey: "repeat_times")) }
-        if defaults.object(forKey: "sleep_timer_minutes") != nil { sleepTimerMinutes = max(0, defaults.integer(forKey: "sleep_timer_minutes")) }
+        if defaults.object(forKey: "repeat_times") != nil { repeatTimes = min(max(defaults.integer(forKey: "repeat_times"), 0), 4) }
+        if defaults.object(forKey: "sleep_timer_minutes") != nil { sleepTimerMinutes = min(max(defaults.integer(forKey: "sleep_timer_minutes"), 0), 180) }
         if defaults.object(forKey: "show_tajweed_colors") != nil { showTajweedColors = defaults.bool(forKey: "show_tajweed_colors") }
         if let raw = defaults.string(forKey: "prayer_calc_method"), let m = PrayerCalculationMethod(rawValue: raw) { prayerMethod = m }
         if let raw = defaults.string(forKey: "asr_juristic_method"), let m = AsrJuristicMethod(rawValue: raw) { asrMethod = m }
-        if let raw = defaults.string(forKey: "selected_prayer_city_id") { selectedPrayerCityId = raw }
+        // m-A3 — a stored id outside the known catalogue (e.g. from
+        // an older build) falls back to Seoul, the default city.
+        if let raw = defaults.string(forKey: "selected_prayer_city_id") {
+            selectedPrayerCityId = PrayerCityPresets.findById(raw).id
+            defaults.set(selectedPrayerCityId, forKey: "selected_prayer_city_id")
+        }
         if defaults.object(forKey: "is_simple_mode") != nil { simpleMode = defaults.bool(forKey: "is_simple_mode") }
         if defaults.object(forKey: "daily_reminder_enabled") != nil { dailyReminderEnabled = defaults.bool(forKey: "daily_reminder_enabled") }
         if defaults.object(forKey: "daily_reminder_hour") != nil { dailyReminderHour = min(max(defaults.integer(forKey: "daily_reminder_hour"), 0), 23) }
@@ -251,6 +260,10 @@ final class AppSettings: ObservableObject {
         // no-op for Korean and can never convert a stored .device to
         // QuranEnc). Anyone who wants the device voice can still pick
         // it in Settings afterwards.
+        // Known trade-off (cold audit M-A2, build 11): this cannot tell
+        // a pre-build-8 default .device from an explicit .device pick
+        // made in builds 8–10, so an explicit TTS pick is also
+        // migrated once. Re-picking TTS in Settings restores it.
         if defaults.object(forKey: "translation_voice_migrated_v10") == nil {
             defaults.set(true, forKey: "translation_voice_migrated_v10")
             if translationVoice == .device {
@@ -258,15 +271,17 @@ final class AppSettings: ObservableObject {
                 defaults.set(translationVoice.rawValue, forKey: "translation_voice")
             }
         }
-        // Build 11 — a stored Korean-only mode must not survive into a
-        // non-Korean interface: fresh installs default to the paired
-        // mode (.shatriKoreanVerseSync) and didSet does not run inside
-        // init, so fix it here. The language didSet does the same fix
-        // on later language switches (it resets any mode the new
-        // language does not offer to .bilingualVerseSync).
-        if language != .korean && (recitationMode == .shatriKoreanVerseSync || recitationMode == .saudAlShuraimFullSurah || recitationMode == .aswatFullSurah) {
-            recitationMode = .bilingualVerseSync
-            defaults.set(RecitationMode.bilingualVerseSync.rawValue, forKey: "recitation_mode")
+        // Build 11 — a stored mode the current language does not offer
+        // must not survive launch, in either direction: a Korean-only
+        // mode under a non-Korean language, or .bilingualVerseSync
+        // under Korean. didSet does not run inside init, so fix it
+        // here. The language didSet does the same fix on later
+        // language switches (it resets any mode the new language does
+        // not offer to that language's default — .shatriKoreanVerseSync
+        // for Korean, .bilingualVerseSync otherwise).
+        if !language.availableRecitationModes.contains(recitationMode) {
+            recitationMode = (language == .korean) ? .shatriKoreanVerseSync : .bilingualVerseSync
+            defaults.set(recitationMode.rawValue, forKey: "recitation_mode")
         }
     }
 

@@ -198,7 +198,13 @@ enum TransliterationGenerator {
     // MARK: - Parsing
 
     /// Drops Quranic annotation marks, tatweel and ornaments; keeps Arabic
-    /// letters and combining marks (U+0600–U+06FF, U+FB50–U+FEFF) and space.
+    /// letters and combining marks (U+0600–U+06FF) and space.
+    /// Presentation forms (U+FB50–U+FEFF) are normalised to their standard
+    /// letters by compatibility decomposition instead of being kept as-is:
+    /// no parser rule handles them, so keeping them made a word written
+    /// in presentation forms render as empty output (m-G5). Only
+    /// presentation-form scalars are decomposed; standard text passes
+    /// through untouched.
     private static func clean(_ text: String) -> String {
         var out = ""
         out.reserveCapacity(text.count)
@@ -206,8 +212,13 @@ enum TransliterationGenerator {
             if ignoredScalars.contains(scalar) { continue }
             if ornamentScalars.contains(scalar) { continue }
             let cp = scalar.value
-            if (0x0600...0x06FF).contains(cp) || (0xFB50...0xFEFF).contains(cp)
-                || scalar == spaceScalar {
+            if (0xFB50...0xFEFF).contains(cp) {
+                for decomposed in String(Character(scalar)).decomposedStringWithCompatibilityMapping.unicodeScalars {
+                    out.unicodeScalars.append(decomposed)
+                }
+                continue
+            }
+            if (0x0600...0x06FF).contains(cp) || scalar == spaceScalar {
                 out.unicodeScalars.append(scalar)
             }
         }
@@ -407,8 +418,12 @@ enum TransliterationGenerator {
             }
             if base == taMarbuta {
                 // Ta marbuta: "t" when it carries a vowel/tanwin, "h" in pause.
+                // It gets its own cons id "tm" (rendered exactly like "t" in
+                // every language) so applyWaqf can tell it apart from a
+                // plain ت and turn it into "h" on pause; without the
+                // distinct id the pause form would wrongly stay "-t".
                 if let v = vowel, ["a", "i", "u", "an", "in", "un"].contains(v) {
-                    units.append(TranslitUnit(cons: "t", vowel: v, doubled: doubled))
+                    units.append(TranslitUnit(cons: "tm", vowel: v, doubled: doubled))
                 } else {
                     units.append(TranslitUnit(cons: "h", vowel: nil, doubled: false))
                 }
@@ -483,6 +498,14 @@ enum TransliterationGenerator {
     private static func applyWaqf(_ wordUnits: inout [TranslitUnit]) {
         guard !wordUnits.isEmpty else { return }
         let lastIdx = wordUnits.count - 1
+        // X3 — ta marbuta in pause is "h", whatever vowel/tanwin it
+        // carried (rahmatan/rahmati → rahmah). A plain ت keeps its "t".
+        if wordUnits[lastIdx].cons == "tm" {
+            wordUnits[lastIdx].cons = "h"
+            wordUnits[lastIdx].vowel = nil
+            wordUnits[lastIdx].doubled = false
+            return
+        }
         switch wordUnits[lastIdx].vowel {
         case "a", "i", "u":
             wordUnits[lastIdx].vowel = nil
@@ -540,11 +563,18 @@ enum TransliterationGenerator {
     }
 
     /// The word مِنْ (min): when it precedes a joined word, the helping
-    /// vowel is "a", not the usual "i".
+    /// vowel is "a", not the usual "i". Matches on the last two units
+    /// (m-i + n-nil) regardless of word length, so a prefixed مِنْ
+    /// (وَمِنْ, فَمِنْ) gets the same vowel (m-G2). In the mushaf مِنْ
+    /// before wasla is normally written مِنَ with an explicit fatha, in
+    /// which case the nun already has vowel "a" and this branch never
+    /// runs — the match is kept as a safety net for the sukun spelling.
     private static func isMin(_ wordUnits: [TranslitUnit]) -> Bool {
-        return wordUnits.count == 2
-            && wordUnits[0].cons == "m" && wordUnits[0].vowel == "i"
-            && wordUnits[1].cons == "n" && wordUnits[1].vowel == nil
+        guard wordUnits.count >= 2 else { return false }
+        let m = wordUnits[wordUnits.count - 2]
+        let n = wordUnits[wordUnits.count - 1]
+        return m.cons == "m" && m.vowel == "i"
+            && n.cons == "n" && n.vowel == nil
     }
 
     private static func endKind(_ wordUnits: [TranslitUnit]) -> EndKind {
@@ -685,6 +715,13 @@ enum TransliterationGenerator {
     // PROVISIONAL mappings (checked against qabasapp.com/es/quran/al-fatihah):
     //   * th -> z, j -> y, kh -> j, q -> q (Spanish has no distinct letter
     //     for these sounds, so they collapse).
+    //   * dh stays "dh" while its sibling th collapses to "z" — an
+    //     inconsistency, kept deliberately for now (m-G4): the cited
+    //     qabasapp sample itself writes "ladhīna" for ٱلَّذِينَ, so the
+    //     sample supports keeping "dh"; Al-Fatiha contains no ث, so the
+    //     sample says nothing about th. OPEN QUERY: decide one rule for
+    //     both interdentals once a sample containing ث is checked —
+    //     either both → "z", or document why "dh" is kept.
     //   * The emphatics collapse: sad -> s, dad -> d, ta -> t, za -> z.
     //   * Both hamza and ayn are written as an apostrophe (').
     //   * A long "aa" is kept before a doubled sad ("Ihdinās-sirātal-"),
@@ -692,7 +729,7 @@ enum TransliterationGenerator {
     //     keeps the length, qabasapp's shortening is noted in
     //     TRANSLITERATION_CHECKS.md.
     private static let spanishConsonants: [String: String] = [
-        "b": "b", "t": "t", "th": "z", "j": "y", "H": "h", "kh": "j",
+        "b": "b", "t": "t", "tm": "t", "th": "z", "j": "y", "H": "h", "kh": "j",
         "d": "d", "dh": "dh", "r": "r", "z": "z", "s": "s", "sh": "sh",
         "S": "s", "D": "d", "T": "t", "Z": "z", "ayn": "'", "gh": "gh",
         "f": "f", "q": "q", "k": "k", "l": "l", "m": "m", "n": "n",
@@ -777,7 +814,7 @@ enum TransliterationGenerator {
     //   * Tanwin: "an" -> ान्, "in" -> िन्, "un" -> ुन्.
     //   * The article joins with a hyphen ("बिस्मिल्लाहिर्-रह़्मानिर्-रह़ीम्").
     private static let devanagariConsonants: [String: String] = [
-        "b": "ब", "t": "त", "th": "स", "j": "ज", "H": "ह़", "kh": "ख़",
+        "b": "ब", "t": "त", "tm": "त", "th": "स", "j": "ज", "H": "ह़", "kh": "ख़",
         "d": "द", "dh": "ज़", "r": "र", "z": "ज़", "s": "स", "sh": "श",
         "S": "स़", "D": "द़", "T": "त़", "Z": "ज़",
         "gh": "ग़", "f": "फ़", "q": "क़", "k": "क", "l": "ल", "m": "म",
@@ -808,13 +845,19 @@ enum TransliterationGenerator {
     //     independent vowel letter (ইয়া / ই / ইউ); after a vowel it is the
     //     consonant য় (য়া / য়ি / য়ু). A doubled y is "ইয়্ইয়া"
     //     word-initially, "য়্য়া" after a vowel ("ইয়্য়াকা" for iyyaka).
-    //   * The w glide keeps its ও everywhere ("ওয়া", "হুওয়া", "কুফুওয়ান").
+    //   * The w glide keeps its ও before a/i/ay/aw/an/in/un ("ওয়া",
+    //     "হুওয়া", "কুফুওয়ান"), but before u/uu it renders as bare উ
+    //     — the glide is dropped there (bengaliGlideW maps u/uu to
+    //     "উ"). OPEN QUERY (m-G3): the published Bengali samples cited
+    //     above (Al-Fatiha, Al-Ikhlas) contain no w+u case, so they do
+    //     not settle whether উ or ওউ is the convention; a Bengali
+    //     reader should decide.
     //   * The article joins keep a space ("রাব্বিল আলামিন", "আল্লাহুস
     //     সামাদ"); the published samples are inconsistent here — they also
     //     write "আলহামদুলিল্লাহি" as one word — so the space is a style
     //     choice, noted in TRANSLITERATION_CHECKS.md.
     private static let bengaliConsonants: [String: String] = [
-        "b": "ব", "t": "ত", "th": "স", "j": "জ", "H": "হ", "kh": "খ",
+        "b": "ব", "t": "ত", "tm": "ত", "th": "স", "j": "জ", "H": "হ", "kh": "খ",
         "d": "দ", "dh": "জ", "r": "র", "z": "জ", "s": "স", "sh": "শ",
         "S": "স", "D": "জ", "T": "ত", "Z": "জ",
         "gh": "গ", "f": "ফ", "q": "ক", "k": "ক", "l": "ল", "m": "ম",
@@ -996,6 +1039,8 @@ enum TransliterationGenerator {
     //     and scholarly convention is one syllable, so that is used here.
     //   * A doubled w/y loses its first copy (glides have no batchim):
     //     "까와문" for qawwamun, where a Korean tester wrote "깟왐".
+    //   * A sukun w/y is written as its own ㅡ syllable ("으"): glides
+    //     have no batchim, so the sound is never dropped (m-G1).
     //   * A word-final hamza / ayn with sukun is dropped.
     //   * A sukun consonant becomes the batchim of the previous syllable;
     //     with no previous syllable it is written with ㅡ ("드").
@@ -1004,7 +1049,7 @@ enum TransliterationGenerator {
     //     writes "알라민", which looks like a casual transcription; the
     //     rule-consistent form is used here.
     private static let hangulOnsets: [String: Int] = [
-        "b": 7, "t": 16, "th": 9, "j": 12, "H": 18, "kh": 15,
+        "b": 7, "t": 16, "tm": 16, "th": 9, "j": 12, "H": 18, "kh": 15,
         "d": 3, "dh": 12, "r": 5, "z": 12, "s": 9, "sh": 9,
         "S": 9, "D": 3, "T": 4, "Z": 12, "ayn": 11, "gh": 0,
         "f": 17, "q": 1, "k": 15, "l": 5, "m": 6, "n": 2,
@@ -1012,7 +1057,7 @@ enum TransliterationGenerator {
     ]
 
     private static let hangulBatchims: [String: Int] = [
-        "b": 17, "t": 7, "th": 19, "j": 22, "H": 27, "kh": 24,
+        "b": 17, "t": 7, "tm": 7, "th": 19, "j": 22, "H": 27, "kh": 24,
         "d": 7, "dh": 22, "r": 8, "z": 22, "s": 19, "sh": 19,
         "S": 19, "D": 7, "T": 7, "Z": 22, "ayn": 0, "gh": 1,
         "f": 26, "q": 1, "k": 1, "l": 8, "m": 16, "n": 4,
@@ -1100,7 +1145,16 @@ enum TransliterationGenerator {
                 continue
             }
             if c == "w" || c == "y" {
-                guard let v = u.vowel else { continue }
+                // Sukun glide (m-G1): glides have no batchim (see the
+                // table comment above), so — like a sukun consonant with
+                // no batchim — the glide is written as its own ㅡ
+                // syllable ("으") instead of being dropped. A doubled
+                // w/y likewise loses its first copy; one syllable is
+                // written either way.
+                guard let v = u.vowel else {
+                    builder.add(onset: hangulOnsets[c] ?? 11, vowel: 18)
+                    continue
+                }
                 if v == "an" || v == "in" || v == "un" {
                     let baseV = ["an": 0, "in": 20, "un": 13][v] ?? 0
                     builder.add(onset: 11, vowel: baseV, batchim: 4)

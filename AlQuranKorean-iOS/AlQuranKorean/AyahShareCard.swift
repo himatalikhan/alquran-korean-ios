@@ -16,12 +16,17 @@ struct AyahShareCardView: View {
     let translationFontSize: Double
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 16) {
-            Text("\(surah.localizedTitle(language: language))  ·  \(surah.number):\(ayah.ayahNumber)")
+        VStack(alignment: cardAlignment, spacing: 16) {
+            Text("\(surah.localizedTitle(language: language))  ·  \(referenceDigits(surah.number)):\(referenceDigits(ayah.ayahNumber))")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color(red: 0.80, green: 0.65, blue: 0.25))
+                .multilineTextAlignment(cardTextAlignment)
+                .frame(maxWidth: .infinity, alignment: cardFrameAlignment)
             Text(ayah.arabicUthmani)
-                .font(.custom("Amiri", size: arabicFontSize))
+                // m-U5 — explicit Amiri fallback, mirroring MushafView:
+                // if the bundled font ever fails to load, the card still
+                // renders in the system font instead of blanking.
+                .font(Font(UIFont(name: "Amiri", size: arabicFontSize) ?? UIFont.systemFont(ofSize: arabicFontSize)))
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             let translation = ayah.translation(for: language)
@@ -35,11 +40,36 @@ struct AyahShareCardView: View {
             Text("Al Quran")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.6))
+                .multilineTextAlignment(cardTextAlignment)
+                .frame(maxWidth: .infinity, alignment: cardFrameAlignment)
         }
         .padding(28)
         .frame(width: 360)
         .background(Color(red: 0.05, green: 0.28, blue: 0.22))
         .foregroundStyle(.white)
+    }
+
+    /// Header/footer alignment follows the interface direction
+    /// (m-U3): leading for LTR languages, trailing for Urdu — the
+    /// Arabic text itself always stays trailing.
+    private var cardAlignment: HorizontalAlignment {
+        language == .urdu ? .trailing : .leading
+    }
+
+    private var cardTextAlignment: TextAlignment {
+        language == .urdu ? .trailing : .leading
+    }
+
+    private var cardFrameAlignment: Alignment {
+        language == .urdu ? .trailing : .leading
+    }
+
+    /// Surah:ayah reference digits: Eastern Arabic in Urdu, Western
+    /// elsewhere — the same rule as the MushafView ayah markers (m-U3).
+    private func referenceDigits(_ number: Int) -> String {
+        guard language == .urdu else { return String(number) }
+        let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]
+        return String(number).map { digits[$0.wholeNumberValue ?? 0] }.joined()
     }
 
     private var translationAlignment: TextAlignment {
@@ -65,7 +95,7 @@ func renderAyahShareImage(
         surah: surah,
         language: language,
         arabicFontSize: min(max(arabicFontSize, 20), 32),
-        translationFontSize: translationFontSize
+        translationFontSize: min(max(translationFontSize, 12), 24)
     )
     let renderer = ImageRenderer(content: view)
     renderer.scale = 3.0

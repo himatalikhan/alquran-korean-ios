@@ -34,7 +34,9 @@ struct HomeScreen: View {
             || surah.transliteratedName.lowercased().contains(lower)
             || surah.arabicName.contains(query)
             || surah.koreanMeaning.lowercased().contains(lower)
-            || String(surah.number) == query
+            // Build 11 (m-H4) — numeric search compares as Int, so
+            // "02" finds Surah 2 (string equality missed it).
+            || Int(query) == surah.number
         }
     }
 
@@ -45,15 +47,31 @@ struct HomeScreen: View {
                 continueReadingCard
                 filterChips
                 juzzJumpButton
-                List(filteredSurahs) { surah in
-                    Button {
-                        openReader(surah: surah, ayah: 1)
-                    } label: {
-                        SurahRow(surah: surah, language: settings.language)
+                // Build 11 (m-H4) — a search with no matches shows an
+                // empty state instead of a blank list.
+                if filteredSurahs.isEmpty && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
+                        Text(noSurahsFoundLabel)
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 40)
                     }
-                    .listRowBackground(Color.clear)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(filteredSurahs) { surah in
+                        Button {
+                            openReader(surah: surah, ayah: 1)
+                        } label: {
+                            SurahRow(surah: surah, language: settings.language)
+                        }
+                        .listRowBackground(Color.clear)
+                    }
+                    .listStyle(.plain)
                 }
-                .listStyle(.plain)
             }
             .navigationTitle("Al Quran")
             .navigationBarTitleDisplayMode(.inline)
@@ -135,7 +153,10 @@ struct HomeScreen: View {
 
     private var continueReadingCard: some View {
         Group {
-            if let surah = SurahCatalog.surah(number: settings.lastSurahNumber) {
+            // Build 11 (M-H1) — hidden when the stored ayah is < 1
+            // (a corrupt/stale position), so the card never offers an
+            // impossible ayah; the label below shows the clamped ayah.
+            if let surah = SurahCatalog.surah(number: settings.lastSurahNumber), settings.lastAyahNumber >= 1 {
                 Button {
                     openReader(surah: surah, ayah: settings.lastAyahNumber)
                 } label: {
@@ -143,7 +164,7 @@ struct HomeScreen: View {
                         Image(systemName: "play.circle.fill")
                             .font(.body)
                             .foregroundStyle(Color.gold)
-                        Text("\(settings.language.continueReading): \(surah.localizedTitle(language: settings.language)) \(surah.number):\(settings.lastAyahNumber)")
+                        Text("\(settings.language.continueReading): \(surah.localizedTitle(language: settings.language)) \(surah.number):\(min(max(settings.lastAyahNumber, 1), surah.ayahCount))")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(settings.themeMode.textColor)
                             .lineLimit(1)
@@ -215,6 +236,20 @@ struct HomeScreen: View {
         }
     }
 
+    /// Build 11 (m-H4) — empty-state text for a search with no
+    /// matches; drafted inline like the other HomeScreen labels
+    /// (no Models.swift row exists for it).
+    private var noSurahsFoundLabel: String {
+        switch settings.language {
+        case .korean: return "찾는 수라가 없습니다"
+        case .urdu: return "کوئی سورہ نہیں ملی"
+        case .english: return "No surahs found"
+        case .hindi: return "कोई सूरह नहीं मिली"
+        case .spanish: return "No se encontró ninguna sura"
+        case .bengali: return "কোনো সূরা পাওয়া যায়নি"
+        }
+    }
+
     private var juzzPickerTitle: String {
         switch settings.language {
         case .korean: return "주즈"
@@ -244,7 +279,10 @@ struct HomeScreen: View {
     /// navigationDestination closure reads them together — the same
     /// ordering the old code already relied on for jumpAyah.
     private func openReader(surah: SurahInfo, ayah: Int, autoplay: Bool = false, mode: RecitationMode? = nil, reciter: QuranReciter? = nil) {
-        jumpAyah = ayah
+        // Build 11 (M-H1) — clamp once here, so every caller (continue
+        // reading, Siri resume/repeat/step, Juzz jump, surah tap) can
+        // never open the reader at an out-of-range ayah.
+        jumpAyah = min(max(ayah, 1), surah.ayahCount)
         siriAutoplay = autoplay
         siriModeOverride = mode
         siriReciterOverride = reciter
@@ -259,6 +297,12 @@ struct HomeScreen: View {
         // ("Play Surah 2 ayah 50" while already reading Surah 2) was a
         // silent no-op. Clear it first and set it on the next runloop
         // turn, so the destination is presented again with the new ayah.
+        // Build 11 (m-H5) — KNOWN TRADE-OFF, kept deliberately: the
+        // pop-and-re-push above makes the reader visibly flicker back
+        // to Home and re-open, resetting reader state. Avoiding it
+        // needs ReaderScreen to accept a new startAyah without
+        // re-navigation, which is outside this file; the ReaderScreen
+        // owner is assessing whether a safe change exists.
         if selectedSurah == surah {
             selectedSurah = nil
             DispatchQueue.main.async { self.selectedSurah = surah }
@@ -400,7 +444,13 @@ struct HomeScreen: View {
             guard !bookmarks.isBookmarked(surah: surahNumber, ayah: ayah) else { return }
             let arabic = (try? await QuranApiService.shared.fetchUthmaniArabic(surahNumber: surahNumber))?[ayah] ?? ""
             await MainActor.run {
-                bookmarks.toggle(surah: surahNumber, ayah: ayah, arabicText: arabic)
+                // Build 11 (m-H1) — re-check immediately before adding:
+                // two overlapping invocations can both pass the guard
+                // above, and a bare toggle would let the second one
+                // remove the bookmark the first just added.
+                if !bookmarks.isBookmarked(surah: surahNumber, ayah: ayah) {
+                    bookmarks.toggle(surah: surahNumber, ayah: ayah, arabicText: arabic)
+                }
             }
         }
     }
@@ -412,8 +462,13 @@ struct HomeScreen: View {
     /// and the reciter/mode overrides, and opens the reader with them.
     private func openSiriRequestedSurahIfAny() {
         let defaults = UserDefaults.standard
-        guard let number = defaults.object(forKey: "siri_requested_surah") as? Int else { return }
+        // Build 11 (M-H2) — read the value, then remove the key BEFORE
+        // the guard: a malformed (non-Int) stored value used to return
+        // before the removal below, so the key stayed forever and every
+        // later resume / repeat was swallowed on every foreground.
+        let requestedSurah = defaults.object(forKey: "siri_requested_surah")
         defaults.removeObject(forKey: "siri_requested_surah")
+        guard let number = requestedSurah as? Int else { return }
         let ayah = defaults.integer(forKey: "siri_requested_ayah")
         defaults.removeObject(forKey: "siri_requested_ayah")
         let autoplay = defaults.bool(forKey: "siri_autoplay")
@@ -561,6 +616,9 @@ struct BookmarksScreen: View {
     @EnvironmentObject private var bookmarks: BookmarkStore
     @EnvironmentObject private var settings: AppSettings
     @State private var selected: (surah: Int, ayah: Int)?
+    /// Build 11 (m-H6) — a tap on a bookmark whose surah no longer
+    /// resolves used to do nothing at all; now it shows an alert.
+    @State private var showStaleBookmarkAlert = false
 
     var body: some View {
         NavigationStack {
@@ -581,7 +639,14 @@ struct BookmarksScreen: View {
                 } else {
                     List(bookmarks.bookmarks) { mark in
                         Button {
-                            selected = (mark.surahNumber, mark.ayahNumber)
+                            // Build 11 (m-H6) — a stale bookmark (surah
+                            // no longer in the catalogue) shows an alert
+                            // instead of silently doing nothing.
+                            if SurahCatalog.surah(number: mark.surahNumber) == nil {
+                                showStaleBookmarkAlert = true
+                            } else {
+                                selected = (mark.surahNumber, mark.ayahNumber)
+                            }
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("\(mark.surahNumber):\(mark.ayahNumber)")
@@ -597,12 +662,43 @@ struct BookmarksScreen: View {
                 }
             }
             .navigationTitle(settings.language.bookmarksTitle)
+            .alert(staleBookmarkTitle, isPresented: $showStaleBookmarkAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(staleBookmarkMessage)
+            }
             .navigationDestination(item: Binding(
                 get: { selected.map { SurahCatalog.surah(number: $0.surah) } ?? nil },
                 set: { _ in selected = nil }
             )) { surah in
-                ReaderScreen(surah: surah, startAyah: selected?.ayah ?? 1)
+                // Build 11 (M-H1) — clamp the stored bookmark ayah to
+                // this surah's count, like openReader does.
+                ReaderScreen(surah: surah, startAyah: min(max(selected?.ayah ?? 1, 1), surah.ayahCount))
             }
+        }
+    }
+
+    /// Build 11 (m-H6) — stale-bookmark alert text; drafted inline
+    /// like the other HomeScreen labels (no Models.swift row exists).
+    private var staleBookmarkTitle: String {
+        switch settings.language {
+        case .korean: return "책갈피를 열 수 없습니다"
+        case .urdu: return "نشانی کھولی نہیں جا سکی"
+        case .english: return "Bookmark unavailable"
+        case .hindi: return "बुकमार्क उपलब्ध नहीं है"
+        case .spanish: return "Marcador no disponible"
+        case .bengali: return "বুকমার্ক উপলভ্য নয়"
+        }
+    }
+
+    private var staleBookmarkMessage: String {
+        switch settings.language {
+        case .korean: return "이 책갈피는 더 이상 존재하지 않는 수라를 가리킵니다."
+        case .urdu: return "یہ نشانی اب کسی موجودہ سورہ کی طرف اشارہ نہیں کرتی۔"
+        case .english: return "This bookmark no longer points to an existing surah."
+        case .hindi: return "यह बुकमार्क अब किसी मौजूदा सूरह की ओर इशारा नहीं करता।"
+        case .spanish: return "Este marcador ya no apunta a una sura existente."
+        case .bengali: return "এই বুকমার্কটি আর কোনো বিদ্যমান সূরার দিকে নির্দেশ করে না।"
         }
     }
 }

@@ -3,7 +3,8 @@
 // The Android TajweedAnnotator applies rule-based colouring; a faithful port of its
 // full rule set is out of scope for this first iOS build. This view tints a small,
 // well-defined set of visible marks so the toggle has an honest effect:
-//  - shaddah (ّ) and maddah (ٓ) marks: gold
+//  - shaddah (ّ), maddah (ٓ), dagger alif (ٰ), subscript alef (ٖ)
+//    and inverted damma (ٗ) marks: gold
 //  - sukun (ْ): emerald
 // Everything else renders in the default colour. README-iOS.md says this plainly.
 
@@ -14,8 +15,19 @@ struct TajweedText: View {
     let fontSize: Double
     let enabled: Bool
 
-    private static let goldMarks: Set<Character> = ["ّ", "ٓ", "ٰ", "ٖ", "ٗ"]
-    private static let emeraldMarks: Set<Character> = ["ْ"]
+    // Unicode.Scalar sets, not Character sets: a combining mark clusters
+    // with its base letter into one Character, so a Character-level
+    // `contains` check never sees a bare mark (see `attributed` below).
+    private static let goldMarks: Set<Unicode.Scalar> = [
+        "\u{0651}", // shaddah ّ
+        "\u{0653}", // maddah ٓ
+        "\u{0670}", // dagger alif ٰ
+        "\u{0656}", // subscript alef ٖ
+        "\u{0657}", // inverted damma ٗ
+    ]
+    private static let emeraldMarks: Set<Unicode.Scalar> = [
+        "\u{0652}", // sukun ْ
+    ]
 
     var body: some View {
         if enabled {
@@ -45,11 +57,17 @@ struct TajweedText: View {
 
     private var attributed: AttributedString {
         var result = AttributedString()
-        for ch in text {
-            var part = AttributedString(String(ch))
-            if Self.goldMarks.contains(ch) {
+        // Iterate Unicode scalars, not Characters: a combining mark
+        // (shaddah, maddah, sukun, …) clusters with its base letter into
+        // a single Character, so `goldMarks.contains(ch)` was never true
+        // for real Quran text and tinting never fired. Per-scalar runs
+        // still render as one grapheme — the mark joins its base letter
+        // on screen — only its colour differs.
+        for scalar in text.unicodeScalars {
+            var part = AttributedString(String(scalar))
+            if Self.goldMarks.contains(scalar) {
                 part.foregroundColor = .gold
-            } else if Self.emeraldMarks.contains(ch) {
+            } else if Self.emeraldMarks.contains(scalar) {
                 part.foregroundColor = .emerald
             }
             result += part
@@ -63,7 +81,7 @@ struct TajweedText: View {
 /// Short tajweed-rules guide. Opened by a small icon in the Reader toolbar
 /// (ReaderScreen) and hidden by default. Content is the 9-rule guide from
 /// files/tajweed-guide-draft-2026-12-05.md, in all 6 interface languages;
-/// Arabic letters are identical in every language. English rule 1 is spelled
+/// Arabic letters are shown in each language's script (Urdu uses ہ/ی). English rule 1 is spelled
 /// "Idhar (Izhar)" per the user's decision (2026-12-05).
 struct TajweedGuideView: View {
     @EnvironmentObject private var settings: AppSettings

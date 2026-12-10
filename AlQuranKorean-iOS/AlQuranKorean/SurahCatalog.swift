@@ -47,7 +47,7 @@ enum SurahCatalog {
         SurahInfo(number: 39, arabicName: "الزمر", koreanName: "무리장 (아즈 주마르)", transliteratedName: "Az-Zumar", koreanMeaning: "무리들", ayahCount: 75, revelationType: .makkah),
         SurahInfo(number: 40, arabicName: "غافر", koreanName: "용서하는 분장 (가피르)", transliteratedName: "Ghafir", koreanMeaning: "용서하시는 분", ayahCount: 85, revelationType: .makkah),
         SurahInfo(number: 41, arabicName: "فصلت", koreanName: "명확히 설명된 장 (푸실라트)", transliteratedName: "Fussilat", koreanMeaning: "상세한 설명", ayahCount: 54, revelationType: .makkah),
-        SurahInfo(number: 42, arabicName: "الشورى", koreanName: "협의장 (아슈 슈라)", transliteratedName: "Ash-Shuraa", koreanMeaning: "협의", ayahCount: 53, revelationType: .makkah),
+        SurahInfo(number: 42, arabicName: "الشورى", koreanName: "협의장 (아슈 슈라)", transliteratedName: "Ash-Shura", koreanMeaning: "협의", ayahCount: 53, revelationType: .makkah),
         SurahInfo(number: 43, arabicName: "الزخرف", koreanName: "황금 장식장 (아즈 주크루프)", transliteratedName: "Az-Zukhruf", koreanMeaning: "황금 장식", ayahCount: 89, revelationType: .makkah),
         SurahInfo(number: 44, arabicName: "الدخان", koreanName: "연기장 (앗 두칸)", transliteratedName: "Ad-Dukhan", koreanMeaning: "연기", ayahCount: 59, revelationType: .makkah),
         SurahInfo(number: 45, arabicName: "الجاثية", koreanName: "무릎 꿇는 장 (알 자시야)", transliteratedName: "Al-Jathiyah", koreanMeaning: "무릎 꿇음", ayahCount: 37, revelationType: .makkah),

@@ -66,11 +66,44 @@ struct ContentView: View {
     /// tab number in UserDefaults; ContentView consumes it once when
     /// the app appears or becomes active, so it works whether the app
     /// was closed or already open on another tab.
-    private func consumeSiriTabRequest() {
+    ///
+    /// Build 11 cold-audit fix (M-I6): a pending surah/action request
+    /// outranks the tab request. The old code consumed (deleted) the
+    /// tab key first, and consumeSiriRequestsOnAnyTab() then switched
+    /// back to the Home tab — so "show bookmarks" was lost whenever a
+    /// surah request was still pending. Now the tab key is left in
+    /// place while a surah/action request is pending, and the switch
+    /// is retried shortly after (bounded, 1 s x 5); the surah request
+    /// is consumed first via the switch to Home, and the tab switch
+    /// applies once it is gone.
+    private func consumeSiriTabRequest(retry: Int = 0) {
         let defaults = UserDefaults.standard
         guard let tab = defaults.object(forKey: "siri_show_tab") as? Int else { return }
+        if hasPendingSiriSurahOrAction() {
+            guard retry < 5 else {
+                // Give up waiting: apply the tab anyway rather than
+                // leaving the request stuck if the surah request is
+                // never consumed (see HomeScreen M-H2).
+                defaults.removeObject(forKey: "siri_show_tab")
+                if (0...3).contains(tab) { selectedTab = tab }
+                return
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                consumeSiriTabRequest(retry: retry + 1)
+            }
+            return
+        }
         defaults.removeObject(forKey: "siri_show_tab")
         if (0...3).contains(tab) { selectedTab = tab }
+    }
+
+    /// True when a Siri surah or action request is still waiting to be
+    /// consumed by HomeScreen (M-I6).
+    private func hasPendingSiriSurahOrAction() -> Bool {
+        let defaults = UserDefaults.standard
+        return defaults.object(forKey: "siri_requested_surah") != nil
+            || defaults.string(forKey: "siri_action") != nil
     }
 
     /// Build 11 (B27) — Siri surah/action requests are consumed only by
@@ -79,10 +112,7 @@ struct ContentView: View {
     /// instead of leaving them to fire late. The tab switch itself
     /// triggers HomeScreen's .onAppear consumption.
     private func consumeSiriRequestsOnAnyTab() {
-        let defaults = UserDefaults.standard
-        let pending = defaults.object(forKey: "siri_requested_surah") != nil
-            || defaults.string(forKey: "siri_action") != nil
-        if pending && selectedTab != 0 { selectedTab = 0 }
+        if hasPendingSiriSurahOrAction() && selectedTab != 0 { selectedTab = 0 }
     }
 }
 
@@ -152,6 +182,112 @@ func siriInterfaceLanguage() -> AppLanguage {
     return .korean
 }
 
+/// Build 11 cold-audit fix (m-I1): which value Siri is prompting for.
+/// The prompt itself is localised through siriInterfaceLanguage() —
+/// the same IntentDialog pattern as the ChangeLanguage/ChangeReciter
+/// success dialogs — because the @Parameter requestValueDialog
+/// strings were English-only. Intent titles are NOT localised here:
+/// they are LocalizedStringResource literals, whose proper route is a
+/// Localizable.strings table, which this project does not have (it
+/// localises through Models.swift instead) — see the fix report.
+enum SiriPrompt {
+    case surahToPlay, ayahToStart, reciterToUse, modeToUse
+    case sleepMinutes, fontDirection, juzzNumber
+    case surahToOpen, ayahToOpen, languageToUse, reciterToChange
+}
+
+/// The localised "which value?" prompt for a Siri parameter, in the
+/// current interface language (m-I1). Wording is built from words
+/// already used in this file's phrases and dialogs.
+func siriPromptDialog(_ prompt: SiriPrompt) -> IntentDialog {
+    switch siriInterfaceLanguage() {
+    case .korean:
+        switch prompt {
+        case .surahToPlay: return "어느 수라를 재생할까요?"
+        case .ayahToStart: return "몇 번째 아야부터 시작할까요?"
+        case .reciterToUse: return "어느 낭송자를 사용할까요?"
+        case .modeToUse: return "어느 낭송 방식을 사용할까요?"
+        case .sleepMinutes: return "몇 분 후에 멈출까요?"
+        case .fontDirection: return "크게 할까요, 작게 할까요?"
+        case .juzzNumber: return "어느 주즈입니까? 1부터 30까지요."
+        case .surahToOpen: return "어느 수라를 열까요?"
+        case .ayahToOpen: return "몇 번째 아야를 열까요?"
+        case .languageToUse: return "어느 언어입니까?"
+        case .reciterToChange: return "어느 낭송자입니까?"
+        }
+    case .urdu:
+        switch prompt {
+        case .surahToPlay: return "کون سی سورہ چلاؤں؟"
+        case .ayahToStart: return "کس آیت سے شروع کروں؟"
+        case .reciterToUse: return "کون سا قاری استعمال کروں؟"
+        case .modeToUse: return "تلاوت کا کون سا انداز استعمال کروں؟"
+        case .sleepMinutes: return "کتنے منٹ بعد روک دوں؟"
+        case .fontDirection: return "بڑا کروں یا چھوٹا؟"
+        case .juzzNumber: return "کون سا پارہ؟ 1 سے 30 تک۔"
+        case .surahToOpen: return "کون سی سورہ کھولوں؟"
+        case .ayahToOpen: return "کون سی آیت کھولوں؟"
+        case .languageToUse: return "کون سی زبان؟"
+        case .reciterToChange: return "کون سا قاری؟"
+        }
+    case .english:
+        switch prompt {
+        case .surahToPlay: return "Which surah should I play?"
+        case .ayahToStart: return "Which ayah should I start from?"
+        case .reciterToUse: return "Which reciter should I use?"
+        case .modeToUse: return "Which recitation mode should I use?"
+        case .sleepMinutes: return "After how many minutes should I stop?"
+        case .fontDirection: return "Bigger or smaller?"
+        case .juzzNumber: return "Which Juzz, 1 to 30?"
+        case .surahToOpen: return "Which surah should I open?"
+        case .ayahToOpen: return "Which ayah should I open?"
+        case .languageToUse: return "Which language?"
+        case .reciterToChange: return "Which reciter?"
+        }
+    case .hindi:
+        switch prompt {
+        case .surahToPlay: return "कौन सा सूरा चलाऊँ?"
+        case .ayahToStart: return "किस आयत से शुरू करूँ?"
+        case .reciterToUse: return "कौन सा क़ारी इस्तेमाल करूँ?"
+        case .modeToUse: return "तिलावत का कौन सा तरीक़ा इस्तेमाल करूँ?"
+        case .sleepMinutes: return "कितने मिनट बाद रोक दूँ?"
+        case .fontDirection: return "बड़ा करूँ या छोटा?"
+        case .juzzNumber: return "कौन सा पारा? 1 से 30 तक।"
+        case .surahToOpen: return "कौन सा सूरा खोलूँ?"
+        case .ayahToOpen: return "कौन सी आयत खोलूँ?"
+        case .languageToUse: return "कौन सी भाषा?"
+        case .reciterToChange: return "कौन सा क़ारी?"
+        }
+    case .spanish:
+        switch prompt {
+        case .surahToPlay: return "¿Qué sura reproduzco?"
+        case .ayahToStart: return "¿Desde qué aleya empiezo?"
+        case .reciterToUse: return "¿Qué recitador uso?"
+        case .modeToUse: return "¿Qué modo de recitación uso?"
+        case .sleepMinutes: return "¿Después de cuántos minutos paro?"
+        case .fontDirection: return "¿Más grande o más pequeño?"
+        case .juzzNumber: return "¿Qué juz? Del 1 al 30."
+        case .surahToOpen: return "¿Qué sura abro?"
+        case .ayahToOpen: return "¿Qué aleya abro?"
+        case .languageToUse: return "¿Qué idioma?"
+        case .reciterToChange: return "¿Qué recitador?"
+        }
+    case .bengali:
+        switch prompt {
+        case .surahToPlay: return "কোন সূরা চালাব?"
+        case .ayahToStart: return "কোন আয়াত থেকে শুরু করব?"
+        case .reciterToUse: return "কোন কারী ব্যবহার করব?"
+        case .modeToUse: return "তিলাওয়াতের কোন ধরন ব্যবহার করব?"
+        case .sleepMinutes: return "কত মিনিট পরে থামাব?"
+        case .fontDirection: return "বড় করব না ছোট?"
+        case .juzzNumber: return "কোন জুজ? 1 থেকে 30 পর্যন্ত।"
+        case .surahToOpen: return "কোন সূরা খুলব?"
+        case .ayahToOpen: return "কোন আয়াত খুলব?"
+        case .languageToUse: return "কোন ভাষা?"
+        case .reciterToChange: return "কোন কারী?"
+        }
+    }
+}
+
 struct PlaySurahIntent: AppIntent {
     static var title: LocalizedStringResource = "Play Surah"
     static var description = IntentDescription("Play a surah's recitation in Al Quran.")
@@ -167,22 +303,22 @@ struct PlaySurahIntent: AppIntent {
     // a surah is needed; when none is spoken ("Play the Quran", or a
     // bare "Play Ayah 5") perform() uses the last-read position
     // instead of prompting.
-    @Parameter(title: "Surah", description: "Surah name or number, for example Al-Baqarah or 2", requestValueDialog: "Which surah should I play?")
+    @Parameter(title: "Surah", description: "Surah name or number, for example Al-Baqarah or 2", requestValueDialog: siriPromptDialog(.surahToPlay))
     var surah: String?
 
     /// Optional: "Play Surah Al-Baqarah ayah 228" opens Surah 2 at
     /// ayah 228. Nil = ayah 1. Clamped to the surah's ayah count in
     /// perform() — Siri asks for it only when the user says an ayah.
-    @Parameter(title: "Ayah", description: "Ayah number inside the surah, for example 228", requestValueDialog: "Which ayah should I start from?")
+    @Parameter(title: "Ayah", description: "Ayah number inside the surah, for example 228", requestValueDialog: siriPromptDialog(.ayahToStart))
     var ayah: Int?
 
     /// Optional: "with Abdul Basit". Nil = the saved reciter.
-    @Parameter(title: "Reciter", description: "Arabic reciter, for example Abdul Basit", requestValueDialog: "Which reciter should I use?")
+    @Parameter(title: "Reciter", description: "Arabic reciter, for example Abdul Basit", requestValueDialog: siriPromptDialog(.reciterToUse))
     var reciter: String?
 
     /// Optional: "Arabic only", "Waheed Korean", "Saud Korean".
     /// Nil = the saved recitation mode.
-    @Parameter(title: "Recitation mode", description: "Arabic only, Waheed Korean, or Saud Korean", requestValueDialog: "Which recitation mode should I use?")
+    @Parameter(title: "Recitation mode", description: "Arabic only, Waheed Korean, or Saud Korean", requestValueDialog: siriPromptDialog(.modeToUse))
     var mode: String?
 
     static var parameterSummary: some ParameterSummary {
@@ -203,26 +339,45 @@ struct PlaySurahIntent: AppIntent {
         // parseAyahCommand. Relative words go through
         // resolveSurahNumber, where an explicit number beats "again".
         let defaults = UserDefaults.standard
+        // M-I5: a stale siri_action from an earlier command (e.g.
+        // stop_playback) must not fire alongside this surah request.
+        // This intent sets no siri_action of its own.
+        defaults.removeObject(forKey: "siri_action")
         let lowerSurah = (surah ?? "").lowercased()
         let lastSurah = Self.lastReadSurah()
         let lastAyah = Self.lastReadAyah()
         let number: Int
         var resolvedAyah: Int? = ayah
+        // M-I7: true when the spoken surah value actually named a
+        // surah (or legitimately fell back to the last-read position);
+        // false means resolveSurah would have silently fallen back to
+        // Surah 1, so nothing is stored and Siri says so.
+        var surahMatched = true
         if surah == nil {
             number = lastSurah
             if resolvedAyah == nil { resolvedAyah = lastAyah }
         } else if lowerSurah.contains("quran") {
             number = lastSurah
-            resolvedAyah = lastAyah
+            // M-I4: an explicit ayah ("Play the Quran, ayah 5") wins
+            // over the last-read ayah, as in the other branches.
+            if resolvedAyah == nil { resolvedAyah = lastAyah }
         } else if lowerSurah.contains("ayah") || lowerSurah.contains("ayat") || lowerSurah.contains("verse") {
             if let parsed = Self.parseAyahCommand(from: surah ?? "") {
                 number = parsed.surah
                 if resolvedAyah == nil { resolvedAyah = parsed.ayah }
             } else {
                 number = Self.resolveSurahNumber(from: surah ?? "")
+                surahMatched = Self.surahInputMatched(surah ?? "")
             }
         } else {
             number = Self.resolveSurahNumber(from: surah ?? "")
+            surahMatched = Self.surahInputMatched(surah ?? "")
+        }
+        // M-I7: unmatched input is answered with a dialog, not a
+        // silent Surah 1. (Every return here is .result(dialog:) —
+        // the opaque 'some IntentResult' needs one type per return.)
+        if !surahMatched {
+            return .result(dialog: Self.surahNotFoundDialog())
         }
         defaults.set(number, forKey: "siri_requested_surah")
         if let resolvedAyah {
@@ -231,18 +386,38 @@ struct PlaySurahIntent: AppIntent {
         }
         // Build 8 — the Siri path must actually PLAY, not just open.
         defaults.set(true, forKey: "siri_autoplay")
+        // Build 11 cold-audit fix (M-I5 residual): when this request
+        // names no mode/reciter, a previous PlaySurah's stored mode/
+        // reciter must not leak into it — clear the keys, as OpenSurah
+        // already does for its own requests.
         if let mode = Self.resolveMode(from: mode) {
             defaults.set(mode.rawValue, forKey: "siri_recitation_mode")
+        } else {
+            defaults.removeObject(forKey: "siri_recitation_mode")
         }
         if let reciter = Self.resolveReciter(from: reciter) {
             defaults.set(reciter.rawValue, forKey: "siri_reciter")
+        } else {
+            defaults.removeObject(forKey: "siri_reciter")
         }
-        return .result()
+        return .result(dialog: Self.playingSurahDialog(surah: number))
     }
 
     /// "2", "Surah 2", "Al-Baqarah" -> 2. Falls back to 1 (Al-Fatihah)
-    /// when nothing matches.
+    /// when nothing matches. Callers that must tell a miss from a
+    /// match (M-I7) use matchedSurahNumber(_:) instead.
     static func resolveSurah(from input: String) -> Int {
+        matchedSurahNumber(from: input) ?? 1
+    }
+
+    /// The surah number a spoken value names, or nil when it names
+    /// none — so callers can tell "no match" from Surah 1 (M-I7).
+    /// Matching is ranked exact > prefix > contains, and the
+    /// substring fallbacks need an input of at least 4 characters and
+    /// a unique winner (M-I8): "nas" is a substring of both An-Nasr
+    /// and An-Nas, so it must not silently pick catalog order.
+    /// Normalisation (B22) is unchanged.
+    static func matchedSurahNumber(from input: String) -> Int? {
         let cleaned = cleanedSurahInput(input)
         if let n = Int(Self.westernDigits(cleaned)), (1...114).contains(n) { return n }
         // "2nd", "3rd", "1st" → 2, 3, 1.
@@ -259,14 +434,38 @@ struct PlaySurahIntent: AppIntent {
         // baqarah", "ali imran", "an nisa", "al baqara" and "al maidah"
         // match instead of falling back to Surah 1.
         let normalizedCleaned = normalizedName(cleaned)
-        if normalizedCleaned.isEmpty { return 1 }
+        if normalizedCleaned.isEmpty { return nil }
         for info in SurahCatalog.allSurahs {
-            let name = normalizedName(info.transliteratedName)
-            if name == normalizedCleaned || name.contains(normalizedCleaned) || normalizedCleaned.contains(name) {
-                return info.number
-            }
+            if normalizedName(info.transliteratedName) == normalizedCleaned { return info.number }
         }
-        return 1
+        if normalizedCleaned.count >= 4 {
+            var prefixMatches: [Int] = []
+            var containsMatches: [Int] = []
+            for info in SurahCatalog.allSurahs {
+                let name = normalizedName(info.transliteratedName)
+                if name.hasPrefix(normalizedCleaned) {
+                    prefixMatches.append(info.number)
+                } else if name.contains(normalizedCleaned) || normalizedCleaned.contains(name) {
+                    containsMatches.append(info.number)
+                }
+            }
+            if prefixMatches.count == 1 { return prefixMatches[0] }
+            if prefixMatches.isEmpty, containsMatches.count == 1 { return containsMatches[0] }
+        }
+        return nil
+    }
+
+    /// True when a spoken surah value names a surah at all — digits,
+    /// a number word, an ordinal, or a catalog name — or is a relative
+    /// word ("next"/"previous"/"again") or "the Quran", which resolve
+    /// against the last-read position. False when the value matched
+    /// nothing, so perform() must not store Surah 1 as if it were
+    /// requested (M-I7).
+    static func surahInputMatched(_ input: String) -> Bool {
+        let lower = input.lowercased()
+        if lower.contains("next") || lower.contains("previous") || lower.contains("prev")
+            || lower.contains("again") || lower.contains("quran") { return true }
+        return matchedSurahNumber(from: input) != nil
     }
 
     /// The shared cleaning for a spoken surah value: strip the surah /
@@ -316,11 +515,13 @@ struct PlaySurahIntent: AppIntent {
     /// Last-read position (AppSettings "last_surah" / "last_ayah" in
     /// UserDefaults); 1 / 1 when nothing was ever read.
     static func lastReadSurah() -> Int {
-        max(1, UserDefaults.standard.integer(forKey: "last_surah"))
+        // M-I10: a corrupt stored value above 114 must not propagate.
+        min(max(1, UserDefaults.standard.integer(forKey: "last_surah")), 114)
     }
 
     static func lastReadAyah() -> Int {
-        max(1, UserDefaults.standard.integer(forKey: "last_ayah"))
+        // M-I10: clamp to the longest surah (Al-Baqarah, 286 ayahs).
+        min(max(1, UserDefaults.standard.integer(forKey: "last_ayah")), 286)
     }
 
     /// "next" / "previous" / "again" are relative to the last-read
@@ -331,8 +532,16 @@ struct PlaySurahIntent: AppIntent {
     static func resolveSurahNumber(from input: String) -> Int {
         let lower = input.lowercased()
         let last = lastReadSurah()
-        if lower.contains("next") { return min(114, last + 1) }
-        if lower.contains("previous") || lower.contains("prev") { return max(1, last - 1) }
+        if lower.contains("next") {
+            // m-I2: an explicit number beats the relative word here
+            // too ("play surah 5 next" plays Surah 5).
+            if let n = explicitSurahNumber(in: input) { return n }
+            return min(114, last + 1)
+        }
+        if lower.contains("previous") || lower.contains("prev") {
+            if let n = explicitSurahNumber(in: input) { return n }
+            return max(1, last - 1)
+        }
         if lower.contains("again") {
             if let n = explicitSurahNumber(in: input) { return n }
             return max(1, last)
@@ -341,19 +550,13 @@ struct PlaySurahIntent: AppIntent {
     }
 
     /// The surah number explicitly named in a command, if any — digits,
-    /// a number word, or a surah name — after relative words are set
-    /// aside. Nil when the command names no surah ("play surah again").
+    /// a number word, an ordinal suffix, or a surah name — after
+    /// relative words are set aside. Nil when the command names no
+    /// surah ("play surah again"). Shares matchedSurahNumber(_:) with
+    /// resolveSurah (m-I2, M-I8), so the ordinal-suffix strip and the
+    /// ranked name match apply here too.
     static func explicitSurahNumber(in input: String) -> Int? {
-        let cleaned = cleanedSurahInput(input)
-        if cleaned.isEmpty { return nil }
-        if let n = Int(westernDigits(cleaned)), (1...114).contains(n) { return n }
-        if let n = numberWord(cleaned), (1...114).contains(n) { return n }
-        let normalizedCleaned = normalizedName(cleaned)
-        for info in SurahCatalog.allSurahs {
-            let name = normalizedName(info.transliteratedName)
-            if name == normalizedCleaned || normalizedCleaned.contains(name) { return info.number }
-        }
-        return nil
+        matchedSurahNumber(from: input)
     }
 
     /// Split a command that names an ayah: "Ayah 5" -> (last-read
@@ -376,7 +579,14 @@ struct PlaySurahIntent: AppIntent {
         }
         guard let ayah, (1...286).contains(ayah) else { return nil }
         let before = String(lower[..<range.lowerBound])
-        if cleanedSurahInput(before).isEmpty { return (lastReadSurah(), ayah) }
+        // M-I7: the part before the ayah word must name a surah (or be
+        // empty / "the Quran", meaning the last-read surah). Without
+        // this, "Surah [unrecognised] ayah 5" silently fell back to
+        // Surah 1 via resolveSurah(_:); nil here lets the caller
+        // answer with a dialog instead.
+        let cleanedBefore = cleanedSurahInput(before)
+        if cleanedBefore.isEmpty || cleanedBefore.contains("quran") { return (lastReadSurah(), ayah) }
+        guard surahInputMatched(before) else { return nil }
         return (resolveSurah(from: before), ayah)
     }
 
@@ -645,7 +855,10 @@ struct PlaySurahIntent: AppIntent {
         if s.contains("waheed") { return .aswatFullSurah }
         if s.contains("saud") && s.contains("korean") { return .saudAlShuraimFullSurah }
         if s.contains("shatri") && s.contains("korean") { return .shatriKoreanVerseSync }
-        if s.contains("arabic only") || s == "arabic" { return .arabicVerseSync }
+        // m-I3: bare "Arabic" with any extra word ("Arabic and
+        // translation") is still Arabic-only; checked before the
+        // generic "translation"/"korean" branches below, as before.
+        if s.contains("arabic") { return .arabicVerseSync }
         // Build 11 (C7): "translation only" is a real mode for Korean —
         // the Korean-only paired mode when the interface is Korean,
         // bilingual otherwise. Checked before the generic "translation"
@@ -656,6 +869,45 @@ struct PlaySurahIntent: AppIntent {
         if s.contains("korean") { return .koreanVerseSync }
         if s.contains("translation") || s.contains("bilingual") { return .bilingualVerseSync }
         return nil
+    }
+
+    /// Build 11 cold-audit fix (M-I7, m-I1): the spoken dialogs for
+    /// PlaySurah/OpenSurah, in the current interface language (same
+    /// IntentDialog pattern as ChangeLanguageIntent). Wording is built
+    /// from words already used in this file's phrases and dialogs.
+    static func surahNotFoundDialog() -> IntentDialog {
+        switch siriInterfaceLanguage() {
+        case .korean: return "그 수라를 찾을 수 없습니다."
+        case .urdu: return "وہ سورہ نہیں ملی۔"
+        case .english: return "I couldn't find that surah."
+        case .hindi: return "वह सूरा नहीं मिला।"
+        case .spanish: return "No encontré esa sura."
+        case .bengali: return "সেই সূরা পাওয়া যায়নি।"
+        }
+    }
+
+    private static func playingSurahDialog(surah: Int) -> IntentDialog {
+        let name = SurahCatalog.surah(number: surah)?.transliteratedName ?? ""
+        switch siriInterfaceLanguage() {
+        case .korean: return "수라 \(name) 재생하고 있습니다."
+        case .urdu: return "سورہ \(name) چل رہی ہے۔"
+        case .english: return "Playing Surah \(surah), \(name)."
+        case .hindi: return "सूरा \(name) चल रहा है।"
+        case .spanish: return "Reproduciendo la sura \(name)."
+        case .bengali: return "সূরা \(name) চালানো হচ্ছে।"
+        }
+    }
+
+    static func openingSurahDialog(surah: Int) -> IntentDialog {
+        let name = SurahCatalog.surah(number: surah)?.transliteratedName ?? ""
+        switch siriInterfaceLanguage() {
+        case .korean: return "수라 \(name) 읽기로 열었습니다."
+        case .urdu: return "سورہ \(name) پڑھنے کے لیے کھول دی گئی ہے۔"
+        case .english: return "Opening Surah \(surah), \(name), to read."
+        case .hindi: return "सूरा \(name) पढ़ने के लिए खोल दिया गया है।"
+        case .spanish: return "Abriendo la sura \(name) para leer."
+        case .bengali: return "সূরা \(name) পড়ার জন্য খোলা হয়েছে।"
+        }
     }
 }
 
@@ -687,7 +939,7 @@ struct SleepTimerIntent: AppIntent {
     static var description = IntentDescription("Stop recitation after a number of minutes in Al Quran.")
     static var openAppWhenRun: Bool = true
 
-    @Parameter(title: "Minutes", description: "Minutes until playback stops, for example 10", requestValueDialog: "After how many minutes should I stop?")
+    @Parameter(title: "Minutes", description: "Minutes until playback stops, for example 10", requestValueDialog: siriPromptDialog(.sleepMinutes))
     var minutes: Int
 
     static var parameterSummary: some ParameterSummary {
@@ -731,7 +983,7 @@ struct AdjustFontSizeIntent: AppIntent {
     static var description = IntentDescription("Make the reading font bigger or smaller in Al Quran.")
     static var openAppWhenRun: Bool = true
 
-    @Parameter(title: "Direction", description: "Bigger or smaller", requestValueDialog: "Bigger or smaller?")
+    @Parameter(title: "Direction", description: "Bigger or smaller", requestValueDialog: siriPromptDialog(.fontDirection))
     var direction: String?
 
     static var parameterSummary: some ParameterSummary {
@@ -741,8 +993,11 @@ struct AdjustFontSizeIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         let defaults = UserDefaults.standard
         defaults.set("font_size", forKey: "siri_action")
-        let smaller = direction?.lowercased().contains("small") == true
-            || direction?.lowercased().contains("decrease") == true
+        // M-I11: "smaller" in all six languages (and English
+        // "reduce"/"down"/"shrink"); anything else means bigger.
+        let direction = direction?.lowercased() ?? ""
+        let smallerWords = ["small", "decrease", "reduce", "down", "shrink", "작게", "چھوٹا", "छोटा", "ছোট", "más pequeño"]
+        let smaller = smallerWords.contains { direction.contains($0) }
         defaults.set(smaller ? "smaller" : "bigger", forKey: "siri_font_direction")
         return .result()
     }
@@ -831,21 +1086,55 @@ struct PlayJuzzIntent: AppIntent {
     static var description = IntentDescription("Play a Juzz of the Quran in Al Quran.")
     static var openAppWhenRun: Bool = true
 
-    @Parameter(title: "Juzz", description: "Juzz number, 1 to 30", requestValueDialog: "Which Juzz, 1 to 30?")
+    @Parameter(title: "Juzz", description: "Juzz number, 1 to 30", requestValueDialog: siriPromptDialog(.juzzNumber))
     var juzz: Int
 
     static var parameterSummary: some ParameterSummary {
         Summary("Play Juzz")
     }
 
+    /// Build 11 cold-audit fix (m-I6, m-I1): the Juzz dialogs in the
+    /// current interface language (same IntentDialog pattern as
+    /// ChangeLanguageIntent).
+    private static func playingJuzzDialog(juzz: Int) -> IntentDialog {
+        switch siriInterfaceLanguage() {
+        case .korean: return "주즈 \(juzz)를 재생하고 있습니다."
+        case .urdu: return "پارہ \(juzz) چل رہا ہے۔"
+        case .english: return "Playing Juzz \(juzz)."
+        case .hindi: return "पारा \(juzz) चल रहा है।"
+        case .spanish: return "Reproduciendo el juz \(juzz)."
+        case .bengali: return "জুজ \(juzz) চালানো হচ্ছে।"
+        }
+    }
+
+    private static func juzzNotFoundDialog() -> IntentDialog {
+        switch siriInterfaceLanguage() {
+        case .korean: return "그 주즈를 찾을 수 없습니다. 1부터 30까지 말씀해 주세요."
+        case .urdu: return "وہ پارہ نہیں ملا۔ براہ کرم 1 سے 30 تک کوئی پارہ کہیں۔"
+        case .english: return "I couldn't find that Juzz. Please say a Juzz from 1 to 30."
+        case .hindi: return "वह पारा नहीं मिला। कृपया 1 से 30 तक कोई पारा कहें।"
+        case .spanish: return "No encontré ese juz. Di un juz del 1 al 30."
+        case .bengali: return "সেই জুজ পাওয়া যায়নি। 1 থেকে 30 পর্যন্ত একটি জুজ বলুন।"
+        }
+    }
+
     func perform() async throws -> some IntentResult {
+        // M-I5: this intent sets no siri_action of its own; clear any
+        // stale one so it cannot fire alongside the Juzz request.
+        UserDefaults.standard.removeObject(forKey: "siri_action")
         let number = min(max(juzz, 1), 30)
-        guard let start = SurahCatalog.juzStart(juz: number) else { return .result() }
+        // m-I6: the guard below is unreachable in practice (every Juzz
+        // 1...30 has a start), but if it ever fires it must say so —
+        // and every return here is .result(dialog:), because the
+        // opaque 'some IntentResult' needs one type for every return.
+        guard let start = SurahCatalog.juzStart(juz: number) else {
+            return .result(dialog: Self.juzzNotFoundDialog())
+        }
         let defaults = UserDefaults.standard
         defaults.set(start.surah, forKey: "siri_requested_surah")
         defaults.set(start.ayah, forKey: "siri_requested_ayah")
         defaults.set(true, forKey: "siri_autoplay")
-        return .result()
+        return .result(dialog: Self.playingJuzzDialog(juzz: number))
     }
 }
 
@@ -860,10 +1149,10 @@ struct OpenSurahIntent: AppIntent {
     static var description = IntentDescription("Open a surah to read without playing in Al Quran.")
     static var openAppWhenRun: Bool = true
 
-    @Parameter(title: "Surah", description: "Surah name or number, for example 2 or Al-Baqarah", requestValueDialog: "Which surah should I open?")
+    @Parameter(title: "Surah", description: "Surah name or number, for example 2 or Al-Baqarah", requestValueDialog: siriPromptDialog(.surahToOpen))
     var surah: String
 
-    @Parameter(title: "Ayah", description: "Ayah number, for example 255", requestValueDialog: "Which ayah should I open?")
+    @Parameter(title: "Ayah", description: "Ayah number, for example 255", requestValueDialog: siriPromptDialog(.ayahToOpen))
     var ayah: Int?
 
     static var parameterSummary: some ParameterSummary {
@@ -875,23 +1164,42 @@ struct OpenSurahIntent: AppIntent {
         // PlaySurahIntent (resolveSurahNumber), and a surah spoken with
         // an ayah ("Open Surah 2 ayah 50") is split the same way, so
         // the ayah is honoured instead of being parsed as a surah.
+        let defaults = UserDefaults.standard
+        // M-I5: "read" must never inherit a stale autoplay/mode/
+        // reciter from an earlier "play", and a stale siri_action
+        // must not fire alongside this request.
+        defaults.removeObject(forKey: "siri_action")
+        defaults.removeObject(forKey: "siri_autoplay")
+        defaults.removeObject(forKey: "siri_recitation_mode")
+        defaults.removeObject(forKey: "siri_reciter")
         let lowerSurah = surah.lowercased()
         let number: Int
         var parsedAyah: Int? = nil
-        if (lowerSurah.contains("ayah") || lowerSurah.contains("ayat") || lowerSurah.contains("verse")),
+        // M-I7: see PlaySurahIntent — an unmatched value is answered
+        // with a dialog instead of silently opening Surah 1.
+        var surahMatched = true
+        if lowerSurah.contains("quran"),
+           !(lowerSurah.contains("ayah") || lowerSurah.contains("ayat") || lowerSurah.contains("verse")) {
+            // "Open the Quran" means the last-read surah, as in
+            // PlaySurahIntent — not Surah 1 (M-I7).
+            number = PlaySurahIntent.lastReadSurah()
+        } else if (lowerSurah.contains("ayah") || lowerSurah.contains("ayat") || lowerSurah.contains("verse")),
            let parsed = PlaySurahIntent.parseAyahCommand(from: surah) {
             number = parsed.surah
             parsedAyah = parsed.ayah
         } else {
             number = PlaySurahIntent.resolveSurahNumber(from: surah)
+            surahMatched = PlaySurahIntent.surahInputMatched(surah)
         }
-        let defaults = UserDefaults.standard
+        if !surahMatched {
+            return .result(dialog: PlaySurahIntent.surahNotFoundDialog())
+        }
         defaults.set(number, forKey: "siri_requested_surah")
         if let ayahToUse = ayah ?? parsedAyah {
             let count = SurahCatalog.surah(number: number)?.ayahCount ?? 1
             defaults.set(min(max(ayahToUse, 1), count), forKey: "siri_requested_ayah")
         }
-        return .result()
+        return .result(dialog: PlaySurahIntent.openingSurahDialog(surah: number))
     }
 }
 
@@ -904,7 +1212,7 @@ struct ChangeLanguageIntent: AppIntent {
     static var description = IntentDescription("Change the app language in Al Quran.")
     static var openAppWhenRun: Bool = true
 
-    @Parameter(title: "Language", description: "Korean, Urdu, English, Hindi, Spanish or Bengali", requestValueDialog: "Which language?")
+    @Parameter(title: "Language", description: "Korean, Urdu, English, Hindi, Spanish or Bengali", requestValueDialog: siriPromptDialog(.languageToUse))
     var language: String
 
     static var parameterSummary: some ParameterSummary {
@@ -935,11 +1243,25 @@ struct ChangeLanguageIntent: AppIntent {
         }
     }
 
+    /// Build 11 cold-audit fix (m-I1): the failure dialog in the
+    /// current interface language, like the success dialog above.
+    /// Language names stay in Latin script, as in the English source.
+    private static func unknownLanguageDialog() -> IntentDialog {
+        switch siriInterfaceLanguage() {
+        case .korean: return "그 언어를 알 수 없습니다. 한국어, 우르두어, 영어, 힌디어, 스페인어, 벵골어 중에서 말씀해 주세요."
+        case .urdu: return "مجھے وہ زبان معلوم نہیں ہے۔ براہ کرم Korean, Urdu, English, Hindi, Spanish یا Bengali میں سے کوئی ایک کہیں۔"
+        case .english: return "Sorry, I don't know that language yet. Please say Korean, Urdu, English, Hindi, Spanish or Bengali."
+        case .hindi: return "मुझे वह भाषा नहीं पता। कृपया Korean, Urdu, English, Hindi, Spanish या Bengali में से कोई एक कहें।"
+        case .spanish: return "No conozco ese idioma todavía. Di coreano, urdu, inglés, hindi, español o bengalí."
+        case .bengali: return "সেই ভাষাটি আমি চিনি না। Korean, Urdu, English, Hindi, Spanish বা Bengali বলুন।"
+        }
+    }
+
 
 
     func perform() async throws -> some IntentResult {
         guard let lang = Self.resolveLanguage(from: language) else {
-            return .result(dialog: "Sorry, I don't know that language yet. Please say Korean, Urdu, English, Hindi, Spanish or Bengali.")
+            return .result(dialog: Self.unknownLanguageDialog())
         }
         let defaults = UserDefaults.standard
         defaults.set("change_language", forKey: "siri_action")
@@ -960,7 +1282,7 @@ struct ChangeReciterIntent: AppIntent {
     static var description = IntentDescription("Change the reciter in Al Quran.")
     static var openAppWhenRun: Bool = true
 
-    @Parameter(title: "Reciter", description: "Shatri, Abdul Basit, Afasy, Saud, Noreen, Mujawwad, Husary, Sudais, Muaiqly, Ghamdi, Rifai or Dosari", requestValueDialog: "Which reciter?")
+    @Parameter(title: "Reciter", description: "Shatri, Abdul Basit, Afasy, Saud, Noreen, Mujawwad, Husary, Sudais, Muaiqly, Ghamdi, Rifai or Dosari", requestValueDialog: siriPromptDialog(.reciterToChange))
     var reciter: String
 
     static var parameterSummary: some ParameterSummary {
@@ -968,21 +1290,11 @@ struct ChangeReciterIntent: AppIntent {
     }
 
     static func resolveReciter(from spoken: String) -> QuranReciter? {
-        let lower = spoken.lowercased()
-        // "mujawwad" first: "basit" alone would match Murattal too.
-        if lower.contains("mujawwad") { return .abdulBasitMujawwad }
-        if lower.contains("husary") { return .husary }
-        if lower.contains("sudais") { return .sudais }
-        if lower.contains("muaiqly") { return .muaiqly }
-        if lower.contains("ghamdi") || lower.contains("ghamadi") { return .ghamdi }
-        if lower.contains("rifai") { return .rifai }
-        if lower.contains("dosari") || lower.contains("dussary") || lower.contains("dossary") { return .dosari }
-        if lower.contains("shatri") { return .shatri }
-        if lower.contains("basit") { return .abdulBasit }
-        if lower.contains("afasy") || lower.contains("mishari") || lower.contains("mishary") { return .afasy }
-        if lower.contains("saud") || lower.contains("shuraim") { return .saud }
-        if lower.contains("noreen") || lower.contains("siddiq") { return .noreenSiddiq }
-        return nil
+        // m-I4: one shared resolver — PlaySurahIntent owns it, so the
+        // two copies (whose check order used to differ) can never drift
+        // apart again. "mujawwad" is checked first there, so "basit"
+        // alone never matches Murattal.
+        PlaySurahIntent.resolveReciter(from: spoken)
     }
     /// Build 11 (C5): the success dialog in the current interface
     /// language, with the reciter's title.
@@ -998,11 +1310,26 @@ struct ChangeReciterIntent: AppIntent {
         }
     }
 
+    /// Build 11 cold-audit fix (m-I1): the failure dialog in the
+    /// current interface language, like the success dialog above.
+    /// Reciter names stay in Latin script, as in the success dialog
+    /// (it uses the reciter title as-is).
+    private static func unknownReciterDialog() -> IntentDialog {
+        switch siriInterfaceLanguage() {
+        case .korean: return "그 낭송자를 알 수 없습니다. Shatri, Abdul Basit, Afasy, Saud, Noreen, Mujawwad, Husary, Sudais, Muaiqly, Ghamdi, Rifai, Dosari 중에서 말씀해 주세요."
+        case .urdu: return "مجھے وہ قاری معلوم نہیں ہے۔ براہ کرم Shatri, Abdul Basit, Afasy, Saud, Noreen, Mujawwad, Husary, Sudais, Muaiqly, Ghamdi, Rifai یا Dosari میں سے کوئی ایک کہیں۔"
+        case .english: return "Sorry, I don't know that reciter yet. Please say Shatri, Abdul Basit, Afasy, Saud, Noreen, Mujawwad, Husary, Sudais, Muaiqly, Ghamdi, Rifai or Dosari."
+        case .hindi: return "मुझे वह क़ारी नहीं पता। कृपया Shatri, Abdul Basit, Afasy, Saud, Noreen, Mujawwad, Husary, Sudais, Muaiqly, Ghamdi, Rifai या Dosari में से कोई एक कहें।"
+        case .spanish: return "No conozco a ese recitador todavía. Di Shatri, Abdul Basit, Afasy, Saud, Noreen, Mujawwad, Husary, Sudais, Muaiqly, Ghamdi, Rifai o Dosari."
+        case .bengali: return "সেই কারীকে আমি চিনি না। Shatri, Abdul Basit, Afasy, Saud, Noreen, Mujawwad, Husary, Sudais, Muaiqly, Ghamdi, Rifai বা Dosari বলুন।"
+        }
+    }
+
 
 
     func perform() async throws -> some IntentResult {
         guard let reciter = Self.resolveReciter(from: reciter) else {
-            return .result(dialog: "Sorry, I don't know that reciter yet. Please say Shatri, Abdul Basit, Afasy, Saud, Noreen, Mujawwad, Husary, Sudais, Muaiqly, Ghamdi, Rifai or Dosari.")
+            return .result(dialog: Self.unknownReciterDialog())
         }
         let defaults = UserDefaults.standard
         defaults.set("change_reciter", forKey: "siri_action")
@@ -1027,6 +1354,9 @@ struct ShowBookmarksIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
+        // M-I5: this intent sets no siri_action; clear any stale one
+        // so it cannot fire alongside the tab request.
+        UserDefaults.standard.removeObject(forKey: "siri_action")
         UserDefaults.standard.set(1, forKey: "siri_show_tab")
         return .result()
     }
@@ -1046,29 +1376,70 @@ struct CurrentPlaybackIntent: AppIntent {
         Summary("What Am I Listening To")
     }
 
+    /// Build 11 cold-audit fix (M-I9, m-I1): the answers in the
+    /// current interface language (same IntentDialog pattern as
+    /// ChangeLanguageIntent).
+    private static func nothingPlayingDialog() -> IntentDialog {
+        switch siriInterfaceLanguage() {
+        case .korean: return "지금 듣고 있는 수라가 없습니다."
+        case .urdu: return "ابھی کوئی سورہ نہیں چل رہی ہے۔"
+        case .english: return "Nothing is playing right now in Al Quran."
+        case .hindi: return "अभी कोई सूरा नहीं चल रहा है।"
+        case .spanish: return "Ahora mismo no está sonando ninguna sura."
+        case .bengali: return "এখন কোনো সূরা চলছে না।"
+        }
+    }
+
+    private static func listeningToDialog(surah: Int, name: String, ayah: Int) -> IntentDialog {
+        switch siriInterfaceLanguage() {
+        case .korean: return "지금 수라 \(name), \(ayah)번째 아야를 듣고 있습니다."
+        case .urdu: return "آپ سورہ \(name) کی آیت \(ayah) سن رہے ہیں۔"
+        case .english: return "You are on Surah \(surah), \(name), ayah \(ayah)."
+        case .hindi: return "आप सूरा \(name) की आयत \(ayah) सुन रहे हैं।"
+        case .spanish: return "Estás en la sura \(name), aleya \(ayah)."
+        case .bengali: return "আপনি সূরা \(name)-এর \(ayah) নম্বর আয়াত শুনছেন।"
+        }
+    }
+
     func perform() async throws -> some IntentResult {
         let defaults = UserDefaults.standard
-        // Build 11 (C2): a last-read position from days ago is not
-        // "playing". HomeScreen stamps "last_played_at" whenever a
-        // Siri autoplay actually opens the reader; anything older than
-        // a day counts as nothing playing. (No stamp exists yet — e.g.
-        // playback started only from inside the app — so the old
-        // answer is kept rather than claiming nothing is playing.)
-        if let lastPlayed = defaults.object(forKey: "last_played_at") as? Double,
-           Date().timeIntervalSince1970 - lastPlayed > 86400 {
-            return .result(dialog: "Nothing is playing right now in Al Quran.")
-        }
-        guard let surahNumber = defaults.object(forKey: "last_surah") as? Int,
+        // M-I5: this intent sets no siri_action; clear any stale one
+        // so it cannot fire alongside a later request.
+        defaults.removeObject(forKey: "siri_action")
+        // Build 11 (C2) + cold-audit fix (M-I9): a last-read position
+        // is only "playing" when a last_played_at stamp exists and is
+        // less than a day old. HomeScreen stamps last_played_at when a
+        // Siri autoplay opens the reader; with no stamp at all — e.g.
+        // playback started only from inside the app — the old code
+        // still answered the days-old position as if it were playing.
+        // With no stamp this now answers "nothing playing", and it
+        // does not depend on any other file stamping it.
+        guard let lastPlayed = defaults.object(forKey: "last_played_at") as? Double,
+              Date().timeIntervalSince1970 - lastPlayed <= 86400,
+              let surahNumber = defaults.object(forKey: "last_surah") as? Int,
               let info = SurahCatalog.surah(number: surahNumber) else {
-            return .result(dialog: "Nothing is playing right now in Al Quran.")
+            return .result(dialog: Self.nothingPlayingDialog())
         }
-        let ayah = max(1, defaults.integer(forKey: "last_ayah"))
-        return .result(dialog: "You are on Surah \(surahNumber), \(info.transliteratedName), ayah \(ayah).")
+        // M-I9: clamp the ayah to the surah's count, as Play/Open do.
+        let ayah = min(max(1, defaults.integer(forKey: "last_ayah")), info.ayahCount)
+        return .result(dialog: Self.listeningToDialog(surah: surahNumber, name: info.transliteratedName, ayah: ayah))
     }
 }
 
 /// Surfaces the intents in the Shortcuts app so the user can say
 /// "Play Surah in Al Quran" (and Siri fills in the surah name).
+///
+/// Build 11 cold-audit fix (M-I1): five intents deliberately have NO
+/// AppShortcut below, so they have no Siri phrases by design — Apple
+/// allows at most 10 shortcuts and this file already has exactly 10.
+/// These five (ResumeLastPositionIntent, SleepTimerIntent,
+/// RepeatLastAyahIntent, AdjustFontSizeIntent,
+/// BookmarkCurrentAyahIntent) are Shortcuts-app-only: they work as
+/// manual actions in Apple's Shortcuts app and through personal
+/// shortcuts the user builds there, but saying their command to Siri
+/// will not trigger them. Do NOT add an 11th shortcut to "fix" this —
+/// that risks App Store rejection. (User's decision, 2026-12-10:
+/// "Use personal shortcuts, no rebuild".)
 ///
 /// NOTE (honest, build 8): "open app Al Quran" is iOS's own
 /// open command — it launches the app and never runs any intent, so no
@@ -1119,7 +1490,6 @@ struct QuranShortcuts: AppShortcutsProvider {
                 // Hindi and Spanish.
                 "\(.applicationName)에서 수라 재생 시작해 줘",
                 "\(.applicationName)에서 수라 들어 줘",
-                "\(.applicationName)에서 수라 읽어 줘",
                 "\(.applicationName)에서 수라 낭송해 줘",
                 "\(.applicationName)에서 수라 열고 낭송해 줘",
                 "\(.applicationName)에서 아야 재생해 줘",
@@ -1134,7 +1504,6 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "\(.applicationName)에서 아야 틀어 줘",
                 "\(.applicationName) میں سورہ شروع کریں",
                 "\(.applicationName) میں سورہ سنیں",
-                "\(.applicationName) میں سورہ پڑھیں",
                 "\(.applicationName) میں سورہ تلاوت کریں",
                 "\(.applicationName) میں سورہ کھولیں اور تلاوت کریں",
                 "\(.applicationName) میں آیت چلائیں",
@@ -1148,21 +1517,18 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "\(.applicationName) کی سورہ تلاوت کرو",
                 "\(.applicationName)-এ সূরা শুরু করুন",
                 "\(.applicationName)-এ সূরা শুনুন",
-                "\(.applicationName)-এ সূরা পড়ুন",
                 "\(.applicationName)-এ সূরা তিলাওয়াত করুন",
                 "\(.applicationName)-এ সূরা খুলে তিলাওয়াত করুন",
                 "\(.applicationName)-এ আয়াত চালান",
                 "\(.applicationName)-এ আয়াত তিলাওয়াত করুন",
                 "\(.applicationName) में सूरा शुरू करें",
                 "\(.applicationName) में सूरा सुनें",
-                "\(.applicationName) में सूरा पढ़ें",
                 "\(.applicationName) में सूरा तिलावत करें",
                 "\(.applicationName) में सूरा खोलें और तिलावत करें",
                 "\(.applicationName) में आयत चलाएं",
                 "\(.applicationName) में आयत तिलावत करें",
                 "Empieza una sura en \(.applicationName)",
                 "Escucha una sura en \(.applicationName)",
-                "Lee una sura en \(.applicationName)",
                 "Recita una sura en \(.applicationName)",
                 "Abre una sura y recítala en \(.applicationName)",
                 "Reproduce una aleya en \(.applicationName)",
@@ -1184,11 +1550,15 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "Play Next Surah in \(.applicationName)",
                 "Play Previous Surah in \(.applicationName)",
                 "Play Surah Again in \(.applicationName)",
-                // Build 11 fix: the .$parameter slots were removed —
-                // Xcode 27.2 rejects them for PlaySurahIntent because all
-                // four parameters are optional (same key-path wall as the
-                // parameterSummary note above). Slots that compile ($juzz,
-                // $language, $reciter) are kept on the other shortcuts.
+                // Build 11 fix (M-I2): NO .$parameter slot exists
+                // anywhere in this file. The slots were removed for
+                // PlaySurahIntent because all four parameters are
+                // optional (same key-path wall as the parameterSummary
+                // note above) — and the .$juzz slot then failed the
+                // Release archive build too, even though it passed
+                // Debug, so the $language / $reciter slots went as well
+                // (B21). Siri prompts via requestValueDialog when a
+                // value is needed; do NOT restore any slot.
             ],
             shortTitle: "Play Surah",
             systemImageName: "play.circle.fill"
@@ -1201,7 +1571,7 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "Pause the recitation in \(.applicationName)",
                 "Stop playing in \(.applicationName)",
                 // Build 11 (B28): Korean, Urdu, Bengali, Hindi, Spanish.
-                "\(.applicationName)에서 암송을 멈춰 줘",
+                // m-I5: "암송" (reciting from memory) was the wrong word for stopping playback — "재생" (playback) only.
                 "\(.applicationName)에서 재생을 멈춰 줘",
                 "\(.applicationName) میں تلاوت روک دیں",
                 "\(.applicationName) میں تلاوت بند کریں",
@@ -1287,15 +1657,12 @@ struct QuranShortcuts: AppShortcutsProvider {
                 "Show Surah for reading in \(.applicationName)",
                 // Build 11 (B28): Korean, Urdu, Bengali, Hindi, Spanish.
                 "\(.applicationName)에서 수라 읽기로 열어 줘",
-                "\(.applicationName)에서 수라 읽어 줘",
+                "\(.applicationName)에서 수라 읽기만 열어 줘",
                 "\(.applicationName) میں سورہ پڑھنے کے لیے کھولیں",
-                "\(.applicationName) میں سورہ پڑھیں",
+                "\(.applicationName) میں سورہ صرف پڑھنے کے لیے کھولیں",
                 "\(.applicationName)-এ সূরা পড়ার জন্য খুলুন",
-                "\(.applicationName)-এ সূরা পড়ুন",
                 "\(.applicationName) में सूरा पढ़ने के लिए खोलें",
-                "\(.applicationName) में सूरा पढ़ें",
                 "Abre una sura para leer en \(.applicationName)",
-                "Lee una sura en \(.applicationName)"
             ],
             shortTitle: "Open Surah to Read",
             systemImageName: "book.fill"

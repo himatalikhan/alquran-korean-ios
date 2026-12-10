@@ -9,6 +9,8 @@ struct SettingsScreen: View {
     /// Build 5 — offline downloads (DownloadStore lives in AudioService.swift).
     @StateObject private var downloads = DownloadStore.shared
     @State private var reminderStatus: String?
+    /// Build 11 (m-H7) — "Clear all downloads" asks first.
+    @State private var showClearAllDownloadsConfirm = false
 
     var body: some View {
         NavigationStack {
@@ -47,7 +49,7 @@ struct SettingsScreen: View {
                     ThemeSwatchPicker()
                 }
 
-                // Korean-only setting: hidden when the interface is Urdu or English.
+                // Korean-only setting: hidden when the interface is not Korean.
                 if settings.language == .korean {
                     Section(settings.language.koreanEditionSection) {
                     Picker(settings.language.editionLabel, selection: $settings.koreanEdition) {
@@ -94,7 +96,11 @@ struct SettingsScreen: View {
                         }
                     }
                     VStack(alignment: .leading) {
-                        Text("\(settings.language.playbackSpeedLabel) · \(settings.playbackSpeed, specifier: "%.2g")×")
+                        // Build 11 (m-H2) — "%.3g", not "%.2g": two
+                        // significant digits rendered 1.25× as "1.2×"
+                        // and 1.75× as "1.8×"; three digits are exact
+                        // for all seven steps (0.5, 0.75, 1, 1.25, 1.5, 1.75, 2).
+                        Text("\(settings.language.playbackSpeedLabel) · \(settings.playbackSpeed, specifier: "%.3g")×")
                         Slider(value: $settings.playbackSpeed, in: 0.5...2.0, step: 0.25)
                     }
                     Toggle(settings.language.tajweedLabel, isOn: $settings.showTajweedColors)
@@ -132,7 +138,19 @@ struct SettingsScreen: View {
                             }
                         }
                         Button(clearAllDownloadsLabel, role: .destructive) {
-                            downloads.deleteAll()
+                            showClearAllDownloadsConfirm = true
+                        }
+                        .confirmationDialog(
+                            clearAllDownloadsLabel,
+                            isPresented: $showClearAllDownloadsConfirm,
+                            titleVisibility: .visible
+                        ) {
+                            Button(clearAllDownloadsLabel, role: .destructive) {
+                                downloads.deleteAll()
+                            }
+                            Button(cancelLabel, role: .cancel) {}
+                        } message: {
+                            Text(clearAllDownloadsMessage)
                         }
                     }
                 }
@@ -146,8 +164,12 @@ struct SettingsScreen: View {
                             selection: Binding(
                                 get: {
                                     var comps = DateComponents()
-                                    comps.hour = settings.dailyReminderHour
-                                    comps.minute = settings.dailyReminderMinute
+                                    // Build 11 (m-H8) — clamp the stored
+                                    // hour/minute: a corrupt value used to
+                                    // make date(from:) return nil and the
+                                    // picker silently fell back to "now".
+                                    comps.hour = min(max(settings.dailyReminderHour, 0), 23)
+                                    comps.minute = min(max(settings.dailyReminderMinute, 0), 59)
                                     return Calendar.current.date(from: comps) ?? Date()
                                 },
                                 set: { date in
@@ -170,13 +192,35 @@ struct SettingsScreen: View {
                         }
                     }
                     // Build 8 — daily reminder test: fires the same reminder notification
-                    // immediately. Time (dailyReminderHour/Minute) and portion always have
-                    // values (defaults 7:00 / half juz), so the toggle is the gating condition.
+                    // immediately.
+                    // Build 11 (m-H3) — the stored time is validated here before firing
+                    // (the old comment claimed time/portion "always have values", which
+                    // was never checked at this call site); the outcome is reported in
+                    // reminderStatus below. ReminderScheduler.sendTestNotification
+                    // returns a TestNotificationResult (M-P7) — a denied permission
+                    // must NOT report success; the result is surfaced here.
                     // Build 11 (C7) — localised in all six languages
                     // (was hardcoded English); drafted inline like the
                     // other SettingsScreen labels.
                     Button(sendTestNotificationLabel) {
-                        Task { await ReminderScheduler.shared.sendTestNotification(settings: settings) }
+                        Task {
+                            let hour = settings.dailyReminderHour
+                            let minute = settings.dailyReminderMinute
+                            guard (0...23).contains(hour), (0...59).contains(minute) else {
+                                reminderStatus = testNotificationInvalidTimeLabel
+                                return
+                            }
+                            switch await ReminderScheduler.shared.sendTestNotification(settings: settings) {
+                            case .sent:
+                                reminderStatus = testNotificationSentLabel
+                            case .remindersDisabled:
+                                reminderStatus = testNotificationRemindersOffLabel
+                            case .permissionDenied:
+                                reminderStatus = testNotificationPermissionDeniedLabel
+                            case .failed:
+                                reminderStatus = testNotificationFailedLabel
+                            }
+                        }
                     }
                     .disabled(!settings.dailyReminderEnabled)
                 }
@@ -184,7 +228,7 @@ struct SettingsScreen: View {
                 Section(settings.language.prayerSection) {
                     Picker(settings.language.calculationMethodLabel, selection: $settings.prayerMethod) {
                         ForEach(PrayerCalculationMethod.allCases) { method in
-                            Text(method.title).tag(method)
+                            Text(method.localizedTitle(language: settings.language)).tag(method)
                         }
                     }
                     Picker(settings.language.asrMethodLabel, selection: $settings.asrMethod) {
@@ -220,7 +264,9 @@ struct SettingsScreen: View {
                     HStack {
                         Text(settings.language.versionLabel)
                         Spacer()
-                        Text("1.0 (11)")
+                        // Build 11 (m-H9) — read from the bundle, so the
+                        // next version bump cannot leave a stale literal.
+                        Text(appVersionLabel)
                             .foregroundStyle(.secondary)
                     }
                     Text(settings.language.aboutText)
@@ -316,6 +362,98 @@ struct SettingsScreen: View {
         case .hindi: return "सभी डाउनलोड हटाएँ"
         case .spanish: return "Eliminar todas las descargas"
         case .bengali: return "সব ডাউনলোড মুছে ফেলুন"
+        }
+    }
+
+    /// Build 11 (m-H9) — "1.0 (11)" from the bundle's
+    /// CFBundleShortVersionString / CFBundleVersion.
+    private var appVersionLabel: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty ? short : "\(short) (\(build))"
+    }
+
+    /// Build 11 (m-H7 / m-H3) — confirmation and test-notification
+    /// status text; drafted inline like the other SettingsScreen
+    /// labels (no Models.swift row exists for these).
+    private var cancelLabel: String {
+        switch settings.language {
+        case .korean: return "취소"
+        case .urdu: return "منسوخ کریں"
+        case .english: return "Cancel"
+        case .hindi: return "रद्द करें"
+        case .spanish: return "Cancelar"
+        case .bengali: return "বাতিল করুন"
+        }
+    }
+
+    private var clearAllDownloadsMessage: String {
+        switch settings.language {
+        case .korean: return "다운로드한 모든 수라가 삭제됩니다."
+        case .urdu: return "تمام ڈاؤن لوڈ شدہ سورتیں حذف ہو جائیں گی۔"
+        case .english: return "This deletes every downloaded surah."
+        case .hindi: return "इससे सभी डाउनलोड की गई सूरहें हट जाएँगी।"
+        case .spanish: return "Esto elimina todas las suras descargadas."
+        case .bengali: return "এতে ডাউনলোড করা সব সূরা মুছে যাবে।"
+        }
+    }
+
+    private var testNotificationSentLabel: String {
+        switch settings.language {
+        case .korean: return "테스트 알림을 보냈습니다. 아무것도 표시되지 않으면 설정에서 알림을 허용해 주세요."
+        case .urdu: return "ٹیسٹ نوٹیفکیشن بھیج دی گئی۔ اگر کچھ نظر نہ آئے تو سیٹنگز میں نوٹیفکیشن کی اجازت دیں۔"
+        case .english: return "Test notification sent. If nothing appears, allow notifications in Settings."
+        case .hindi: return "टेस्ट नोटिफिकेशन भेजा गया। अगर कुछ न दिखे तो सेटिंग्स में नोटिफिकेशन की अनुमति दें।"
+        case .spanish: return "Notificación de prueba enviada. Si no aparece nada, permite las notificaciones en Ajustes."
+        case .bengali: return "পরীক্ষামূলক বিজ্ঞপ্তি পাঠানো হয়েছে। কিছু না দেখা গেলে সেটিংসে বিজ্ঞপ্তির অনুমতি দিন।"
+        }
+    }
+
+    private var testNotificationInvalidTimeLabel: String {
+        switch settings.language {
+        case .korean: return "저장된 알림 시간이 잘못되어 테스트 알림을 보내지 않았습니다."
+        case .urdu: return "محفوظ شدہ وقت درست نہیں ہے، اس لیے ٹیسٹ نوٹیفکیشن نہیں بھیجی گئی۔"
+        case .english: return "Saved reminder time is invalid, so the test was not sent."
+        case .hindi: return "सहेजा गया समय अमान्य है, इसलिए टेस्ट नहीं भेजा गया।"
+        case .spanish: return "La hora guardada no es válida; no se envió la prueba."
+        case .bengali: return "সংরক্ষিত সময় অবৈধ, তাই পরীক্ষা পাঠানো হয়নি।"
+        }
+    }
+
+    /// Test-notification outcomes (M-P7): the scheduler returns
+    /// TestNotificationResult, and a denied permission or a failure must
+    /// say so instead of claiming the test was sent. PROVISIONAL wording:
+    /// needs native review like the other inline drafts in this file.
+    private var testNotificationRemindersOffLabel: String {
+        switch settings.language {
+        case .korean: return "일일 알림이 꺼져 있어 테스트를 보내지 않았습니다."
+        case .urdu: return "روزانہ یاد دہانی بند ہے، اس لیے ٹیسٹ نہیں بھیجا گیا۔"
+        case .english: return "Daily reminder is off, so the test was not sent."
+        case .hindi: return "दैनिक रिमाइंडर बंद है, इसलिए टेस्ट नहीं भेजा गया।"
+        case .spanish: return "El recordatorio diario está desactivado; no se envió la prueba."
+        case .bengali: return "দৈনিক অনুস্মারক বন্ধ আছে, তাই পরীক্ষা পাঠানো হয়নি।"
+        }
+    }
+
+    private var testNotificationPermissionDeniedLabel: String {
+        switch settings.language {
+        case .korean: return "알림 권한이 없습니다. 설정에서 알림을 허용해 주세요."
+        case .urdu: return "نوٹیفکیشن کی اجازت نہیں ہے — سیٹنگز میں نوٹیفکیشن آن کریں۔"
+        case .english: return "Notifications are not allowed — please allow them in Settings."
+        case .hindi: return "नोटिफिकेशन की अनुमति नहीं है — कृपया सेटिंग्स में अनुमति दें।"
+        case .spanish: return "Las notificaciones no están permitidas — actívalas en Ajustes."
+        case .bengali: return "বিজ্ঞপ্তির অনুমতি নেই — সেটিংসে অনুমতি দিন।"
+        }
+    }
+
+    private var testNotificationFailedLabel: String {
+        switch settings.language {
+        case .korean: return "테스트 알림을 보내지 못했습니다. 다시 시도해 주세요."
+        case .urdu: return "ٹیسٹ نوٹیفکیشن بھیجی نہیں جا سکی۔ دوبارہ کوشش کریں۔"
+        case .english: return "Could not send the test notification. Please try again."
+        case .hindi: return "टेस्ट नोटिफिकेशन नहीं भेजा जा सका। कृपया फिर से कोशिश करें।"
+        case .spanish: return "No se pudo enviar la notificación de prueba. Inténtalo de nuevo."
+        case .bengali: return "পরীক্ষামূলক বিজ্ঞপ্তি পাঠানো যায়নি। আবার চেষ্টা করুন।"
         }
     }
 
