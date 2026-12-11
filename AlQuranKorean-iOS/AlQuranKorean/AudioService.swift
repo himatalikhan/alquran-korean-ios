@@ -631,6 +631,13 @@ final class AudioService: ObservableObject {
         // end-of-item notification never fires — so watch the status and
         // show the real error instead of playing silently forever.
         statusObservation?.invalidate()
+        // Build 13 — a stale translation observer must not survive into
+        // the next ayah: its .failed handler was gated only on the
+        // generation, which never changes during continuous bilingual
+        // playback, so a late failure from the finished translation
+        // clip spoke the old translation and advanced on top of the
+        // ayah currently playing.
+        translationStatusObservation?.invalidate()
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -868,7 +875,17 @@ final class AudioService: ObservableObject {
         translationStatusObservation?.invalidate()
         translationStatusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
-                if observed.status == .failed, let self, generation == self.playbackGeneration {
+                guard let self else { return }
+                // Build 13 — same stale-callback guard as playAyah (C6):
+                // only the item this call installed, in the generation
+                // this call belongs to, and still the player's current
+                // item, may act. Without the identity check a late
+                // .failed from an already-finished translation clip
+                // spoke the old translation and advanced on top of the
+                // ayah currently playing.
+                guard observed === item, generation == self.playbackGeneration,
+                      self.player?.currentItem === item else { return }
+                if observed.status == .failed {
                     await self.speakTranslation(surah: surah, ayah: ayah, language: displayLanguage)
                     self.advanceAfterAyah()
                 }
